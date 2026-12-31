@@ -7,11 +7,11 @@
 
 ![Glance web demo showing Spanish captions and an English translation below a MacBook notch](site/social.png)
 
-Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The current source build downloads language packs as you choose them. Once downloaded, captions and translation run offline. No account or API key is required. The v0.4 release download still has the original English and Hebrew models. Build from source below for the new language choices.
+Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance downloads language packs as you choose them. Once downloaded, captions and translation run offline. No account or API key is required.
 
 ## Quick start
 
-1. Download and unzip **Glance.zip**, then move Glance to Applications. This early release is signed locally and has no Apple notarization. macOS may block a downloaded copy. You can also build from source below.
+1. Download and unzip **Glance.zip**, or open **Glance.dmg** from the [latest release](https://github.com/nirtamir2/glance/releases/latest), then move Glance to Applications. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. You can also build from source below.
 2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
 3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
@@ -73,7 +73,7 @@ make test
 make run
 ```
 
-The first build downloads pinned engine sources and model snapshots, checks model hashes and builds the native libraries. Subsequent builds reuse `.deps`. Run `make zip` to produce a locally signed archive. `make clean` removes build products. The smoke tests download their language packs into `build/test-models` and use the web demo and synthetic speech from macOS voices. The bilingual test runs if Carmit is installed.
+The first build downloads pinned engine sources and model snapshots, checks model hashes and builds the native libraries. Subsequent builds reuse `.deps`. Run `make zip` to produce a locally signed archive. Maintainers can run `scripts/release-mac.sh` with `SIGN_IDENTITY` and `NOTARY_PROFILE` set to produce a notarized DMG and zip. `make clean` removes build products. The smoke tests download their language packs into `build/test-models` and use the web demo and synthetic speech from macOS voices. The bilingual test runs if Carmit is installed.
 
 ## How it works
 
