@@ -38,13 +38,13 @@ Glance splits speech at punctuation, pauses and word boundaries. The panel reser
 
 Glance moves on as soon as the next stable caption and its translation are ready. If a newer phrase has been waiting for one second, the panel jumps to the latest words even if the translation is still pending. Scroll back to see skipped phrases. All finalized phrases remain in the transcript.
 
-Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After two seconds outside the notch, Glance returns to the latest words if speech continued, or hides the panel until someone speaks again. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
+Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After two seconds outside the notch, Glance returns to the latest words if speech continued, or returns to the listening strip if the room is quiet. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
 
-New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
+New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to skip the notch movement and show each new word at full contrast.
 
 ### Placement
 
-- **Notch** extends the camera housing into one black panel. While captions are on screen, hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
+- **Notch** shows the audio source and languages beside the camera while listening. The first words expand the panel. After six seconds of silence it folds back to the listening strip. Stop captions to hide it. Hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
 - **Top** and **Bottom** put a click-through panel on the selected screen.
 - **Floating** lets you drag the panel by its background. The small handle marks the draggable placement.
 

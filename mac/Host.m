@@ -17,7 +17,7 @@ static LiveButton *liveButton;
 static NSTimer *advance;
 static CFTimeInterval correctionDeadline;
 static uint64_t displayedIndex, seenAt;
-static BOOL hasPhrase;
+static BOOL hasPhrase, handlingShortcut, keyboardAction;
 static CGFloat cameraInset;
 static PanelMotion *panelMotion;
 static NSTextField *original, *translation;
@@ -58,7 +58,11 @@ void post(Action action, uint64_t arg, NSString *text) {
     NSCAssert(NSThread.isMainThread, @"Main thread required");
     if (action == Partial && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
         [events removeLastObject];
-    [events addObject:@[@(action),@(arg),text ?: @""]];
+    // The queue wakes AppKit with a synthetic event. Capture the input
+    // before that event replaces the shortcut that triggered the action.
+    NSEventType type = NSApp.currentEvent.type;
+    BOOL keyboard = handlingShortcut || type == NSEventTypeKeyDown || type == NSEventTypeKeyUp;
+    [events addObject:@[@(action),@(arg),text ?: @"",@(keyboard)]];
     if (events.count == 1)
         [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
             modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
@@ -121,6 +125,7 @@ static void preparePanel(void) {
     body = NSView.new;
     body.wantsLayer = YES;
     [surface addSubview:body];
+    surface.captionBody = body;
     liveButton = [LiveButton buttonWithTitle:@"Live" target:LiveAction.class action:@selector(jump:)];
     liveButton.bordered = NO;
     liveButton.hidden = YES;
@@ -218,13 +223,14 @@ static void clearReply(void) {
     resumeAfterReply = NO;
 }
 
-void gc_hide(void) {
+static void clearOverlay(void) {
     clearReply();
     if (sampleReady) {
         sampleReady = NO;
         updateReplyShortcut();
     }
     replyButton.hidden = YES;
+    surface.replyButton = NO;
     reading = NO;
     correctionDeadline = 0;
     [advance invalidate];
@@ -236,12 +242,28 @@ void gc_hide(void) {
     watchMenu(NO);
     [timeout invalidate];
     timeout = nil;
-    [panelMotion dismiss:surface completion:^{
-        [panel orderOut:nil];
-        [sourceFlow reset];
-        [targetFlow reset];
-        [panelMotion reset:surface];
-    }];
+}
+
+static void clearInk(void) {
+    [sourceFlow reset];
+    [targetFlow reset];
+    original.stringValue = translation.stringValue = @"";
+}
+
+static void closeOverlay(void) {
+    [panel orderOut:nil];
+    clearInk();
+    [panelMotion reset:surface];
+}
+
+void gc_hide(void) {
+    clearOverlay();
+    if (surface.docked) {
+        panel.ignoresMouseEvents = YES;
+        [surface showNotch:NotchClosed animated:!keyboardAction completion:^{ closeOverlay(); }];
+    } else {
+        [panelMotion dismiss:surface completion:^{ closeOverlay(); }];
+    }
 }
 
 static BOOL rightToLeft(NSString *text) {
@@ -263,6 +285,9 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     }
     NSRect area = target.visibleFrame;
     BOOL dock = layout == 0;
+    BOOL compact = dock && !text;
+    BOOL changingPlacement = surface.docked != dock;
+    if (changingPlacement) [panelMotion reset:surface];
     cameraInset = dock ? target.safeAreaInsets.top : 0;
     // External displays still get the same fixed controls, below the menu bar.
     CGFloat inset = dock ? MAX(cameraInset,30) : 0;
@@ -287,7 +312,8 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         x = MAX(NSMinX(area), MIN(p.x, NSMaxX(area)-width));
         y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h));
     }
-    NSRect frame = NSMakeRect(x-pad,y,width+2*pad,h+inset);
+    CGFloat bleed = dock ? notchBleed : 0;
+    NSRect frame = NSMakeRect(x-pad,y-bleed,width+2*pad,h+inset+bleed);
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
     surface.docked = dock;
     surface.floating = layout == 3;
@@ -300,24 +326,36 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     surface.replyButton = dock && (sampleReady || (live && hasPhrase && !finishing)) && ReplyModel.current.enabled;
     replyButton.hidden = !surface.replyButton;
     CGFloat right = NSWidth(frame)-shoulder-24;
-    replyButton.frame = NSMakeRect(right-26,h+floor((inset-30)/2),32,30);
+    replyButton.frame = NSMakeRect(right-26,bleed+h+floor((inset-30)/2),32,30);
     replyButton.active = reply != nil;
     replyButton.needsDisplay = YES;
     NSString *title = reply ? @"Dismiss reply" : @"Suggest reply";
     replyButton.toolTip = suggestKey ? [title stringByAppendingString:@"  ⌥⌘A"] : title;
     [replyButton setAccessibilityLabel:title];
-    liveButton.frame = NSMakeRect(right-64-(surface.replyButton ? 32 : 0),h+floor((inset-30)/2),66,30);
-    replyLine.frame = NSMakeRect(pad+24,0,inner,extra);
+    liveButton.frame = NSMakeRect(right-64-(surface.replyButton ? 32 : 0),bleed+h+floor((inset-30)/2),66,30);
+    replyLine.frame = NSMakeRect(pad+24,bleed,inner,extra);
     replyLine.hidden = !reply;
-    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : @"Live";
+    surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" : @"Mac audio";
     LanguageChoice *choice = LanguageChoice.current;
-    NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
+    NSString *from = speechBase(choice.source).uppercaseString;
+    if ([choice.source isEqual:@"auto"]) from = compact ? @"AUTO" : rtl ? @"HE" : @"EN";
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
     surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@  →  %@",from,to] : from;
-    if (starting || [text hasPrefix:@"Listening to "]) surface.languages = @"";
     watchMenu(inset > 0);
     surface.needsDisplay = YES;
-    body.frame = NSMakeRect(pad,0,width,h);
+    if (dock) {
+        BOOL animate = !keyboardAction && !reading && (live || starting || stream) &&
+                       (!panel.visible || !changingPlacement);
+        [surface showNotch:compact ? NotchListening : NotchExpanded animated:animate
+                completion:compact ? ^{ clearInk(); } : NULL];
+        if (!panel.visible) [panel orderFrontRegardless];
+    } else if (changingPlacement) {
+        [surface showNotch:NotchClosed animated:NO completion:nil];
+    }
+    // Retain the outgoing ink only for the collapse. No word layout or
+    // timeout is needed until speech actually arrives.
+    if (compact) return;
+    body.frame = NSMakeRect(pad,bleed,width,h);
     original.superview.frame = NSMakeRect(24,h-insetY-first,inner,first);
     translation.superview.frame = NSMakeRect(24,insetY+extra,inner,second);
     original.frame = original.superview.bounds;
@@ -328,15 +366,25 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // the next partial would animate all the existing words again.
     if (!stream || changed) [speechStream updateAnimated:stream];
     if (!stream || changedTarget) [translationStream updateAnimated:stream];
-    if (!panel.visible || panelMotion.closing) {
+    if (!dock && (!panel.visible || panelMotion.closing)) {
         [panel orderFrontRegardless];
-        [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),dock ? NSHeight(surface.bounds) : NSMidY(surface.bounds))];
+        [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
     }
     panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
     if (dock) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
     [timeout invalidate];
     if (reply || reading || starting || advance) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
+}
+
+// Silence ends a speech turn, not the audio session. Only the notch has
+// a persistent listening indicator. Stop, errors and preview still hide.
+void gc_quiet(uint64_t layout, bool dual) {
+    @autoreleasepool {
+        if (layout != 0) { gc_hide(); return; }
+        clearOverlay();
+        render(nil,nil,NO,layout,dual);
+    }
 }
 
 // A late punctuation pass can change "station" to "station." without
@@ -542,6 +590,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
+    handlingShortcut = YES;
     if (key.id == 4) {
         if (down && reply) dismissReply();
     } else if (key.id == 3) {
@@ -565,6 +614,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
         }
     }
     else if (down) post(Toggle,0,nil);
+    handlingShortcut = NO;
     return noErr;
 }
 
@@ -685,7 +735,10 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
-            if (preparing || recording) render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showTranslation);
+            if ((preparing || recording) && !stopping) {
+                if (layout == 0) gc_quiet(layout,showTranslation);
+                else render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showTranslation);
+            }
             if (recording) {
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
                                         GetApplicationEventTarget(),0,&historyKey) != noErr) historyKey = NULL;
@@ -716,6 +769,7 @@ Event gc_next(void) {
                 NSArray *event = events.firstObject;
                 [events removeObjectAtIndex:0];
                 Action action = [event[0] unsignedLongLongValue];
+                keyboardAction = [event[3] boolValue];
                 if (action == TranslationFailed) {
                     LanguageChoice.current.enabled = NO;
                     [LanguageChoice.current save];

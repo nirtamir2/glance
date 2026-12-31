@@ -79,7 +79,9 @@ static void testStreaming(void) {
     gc_hide();
 }
 
+static void settleNotch(void);
 static void snap(NSView *view,NSString *file){
+    if (view == surface) settleNotch();
     [view displayIfNeeded];
     [CATransaction flush];
     NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
@@ -87,6 +89,7 @@ static void snap(NSView *view,NSString *file){
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES];
 }
 #define UTF8(s) (const uint8_t *)s.UTF8String, [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
+#import "notch-motion.m"
 #import "replies.m"
 
 static void testWordIntervals(void) {
@@ -334,6 +337,7 @@ int main() {
         gc_preview(0,[speechCodes() indexOfObject:@"ar"],true,false);
         NSCAssert(original.alignment == NSTextAlignmentRight && translation.alignment == NSTextAlignmentLeft,@"Arabic to English");
         gc_hide();
+        testNotchMotion();
         testStreaming();
         testReplies();
         live = YES;

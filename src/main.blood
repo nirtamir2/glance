@@ -15,6 +15,7 @@ priv extern service Mac {
     fn preview(position: u64, language: u64, translate: bool, play: bool) = "gc_preview"
     fn suggest(context: [u8], resume_after: bool) = "gc_suggest"
     fn hide() = "gc_hide"
+    fn quiet(position: u64, dual: bool) = "gc_quiet"
     fn start(lang: u64) = "gc_start"
     fn stop() = "gc_stop"
     fn target() -> u64 = "gc_target"
@@ -39,8 +40,10 @@ priv fn display(mut s: Session) needs { Mac } {
     } else if s.reviewing {
         let he = if s.translate { s.held.translation.clone() } else { "" }
         Mac.show(s.held.text, he, s.position, s.translate, s.cursor, s.held.seen, true, 0)
-    } else if !s.visible || s.lines.is_empty() { Mac.hide() }
-    else {
+    } else if !s.visible || s.lines.is_empty() {
+        if s.listening { Mac.quiet(s.position, s.translate) }
+        else { Mac.hide() }
+    } else {
         let now = Mac.now()
         let delay = pace(mut s, now)
         let row = s.lines[s.cursor]
@@ -132,7 +135,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         if s.reviewing { return }
         s.previewing = false
         s.visible = false
-        Mac.hide()
+        display(mut s)
     } else if e.kind == 15 {
         s.translate = false
         display(mut s)

@@ -81,7 +81,8 @@ static void testReplies(void) {
     NSCAssert(!reply && !escapeKey,@"History navigation discards an in-flight suggestion");
     gc_suggest(UTF8(q),true);
     gc_hide();
-    pumpReplyEvents();
+    NSCAssert(!reply && !escapeKey,@"Cancel the request before the notch retracts");
+    settleNotch();
     NSCAssert(!suggestion && !reply && !escapeKey && !panel.visible,@"No late reply after stop");
     live = NO;
     gc_preview(0,[speechCodes() indexOfObject:@"es"],YES,NO);
