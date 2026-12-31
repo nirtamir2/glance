@@ -16,15 +16,15 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The ap
 3. Choose **English**, **Hebrew**, or **Auto · EN + HE**. The Hebrew translation switch applies to English speech. You can change the spoken language while stopped.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
 5. **Missed a word?** Hold **⌥⌘B** or press and hold **Look Back** in the menu bar to see the last three completed captions. Listening continues. Release to return to live captions. The shortcut is registered only while listening.
-6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. Clear removes the text from memory. Quit with the power button.
+6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
 
 If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
 ### Placement
 
-- **Notch** aligns captions with the camera housing on the built-in screen. Without a notch it sits below the menu bar.
+- **Notch** extends the camera housing into one black panel. Move the pointer to the menu bar to reveal the items behind it. The captions stay in place and clicks pass through. On a display without a camera cutout the panel sits below the menu bar.
 - **Top** and **Bottom** put a click-through panel on the selected screen.
-- **Floating** lets you drag the panel by its background.
+- **Floating** lets you drag the panel by its background. The small handle marks the draggable placement.
 
 ### Privacy and limitations
 
@@ -49,7 +49,7 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 [Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay and [menu controls](mac/Controls.m). The [Core Audio tap](mac/Audio.m) feeds a bounded ring buffer, then a worker resamples to mono at 16 kHz. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the INT8 OPUS-MT English-to-Hebrew model on a separate queue.
 
-The interactive [landing page](site) plays a nine-second [synthetic voice sample](site/demo.mp3) on request. The captions are an edited replay of Glance's recognition and translation output. The page never accesses your microphone or system audio.
+The interactive [landing page](site) plays a nine-second [synthetic voice sample](site/demo.mp3) on request. The captions are an edited replay of Glance's recognition and translation output. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
 Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 

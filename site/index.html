@@ -7,54 +7,87 @@
 <meta name="description" content="Follow English and Hebrew conversations with on-device captions for your Mac. Translate English to Hebrew as you listen. Free and open source.">
 <meta name="theme-color" content="#090a0c">
 <meta property="og:title" content="Glance — Live captions for Mac">
-<meta property="og:description" content="Put a second language under the notch. Private, on-device captions for your Mac.">
-<meta property="og:image" content="/social.png">
+<meta property="og:description" content="Follow every conversation. Private, on-device captions and Hebrew translation for your Mac.">
+<meta property="og:image" content="https://glance-captions.vercel.app/social.png">
 <link rel="icon" href="/glance.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header><a href="/" class="brand"><img alt="" width="42" height="42" src="/glance.svg">Glance</a>
-<nav><a href="#start">Setup</a><a href="https://github.com/nirtamir2/glance" class="repo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.2 1.9 1.2 1.1 1.9 2.8 1.4 3.5 1.1.1-.8.5-1.4.8-1.7-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.2-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.6 4.7 18.6 5 18.6 5c.7 1.6.3 2.9.2 3.2.8.8 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.5.4.9 1.1.9 2.2v3.3c0 .3.2.7.8.6A11.6 11.6 0 0 0 12 .7"/></svg>GitHub</a></nav></header>
+<nav><a href="#start">Setup</a><a href="#faq">FAQ</a><a href="https://github.com/nirtamir2/glance" class="repo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.2 1.9 1.2 1.1 1.9 2.8 1.4 3.5 1.1.1-.8.5-1.4.8-1.7-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.2-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.6 4.7 18.6 5 18.6 5c.7 1.6.3 2.9.2 3.2.8.8 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.5.4.9 1.1.9 2.2v3.3c0 .3.2.7.8.6A11.6 11.6 0 0 0 12 .7"/></svg>GitHub</a></nav></header>
 <main>
 <section class="intro">
-<a href="https://github.com/nirtamir2/glance/releases" class="version"><i></i>Glance for macOS <span>v0.2</span><b aria-hidden="true">›</b></a>
+<a href="https://github.com/nirtamir2/glance/releases" class="version"><i></i>Glance for macOS <span>v0.3</span><b aria-hidden="true">›</b></a>
 <h1>Follow every <em>conversation.</em></h1>
-<p>Live captions and Hebrew translation for your Mac.<br>Private, offline, and free.</p>
-<div class="actions"><a class="download" href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Download for Mac</a><button class="try" data-play aria-controls="demo"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2L14 8 4 14Z"/></svg><span>Play demo</span></button></div>
+<p>Live captions and Hebrew translation for your Mac. <br>Private, offline, and free.</p>
+<div class="actions"><a class="download" href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Download for Mac</a><button class="try" data-play aria-controls="demo"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2L14 8 4 14Z"/></svg><span>Play demo</span><small>9s</small></button></div>
 <div class="meta">Apple silicon <span>·</span> macOS 15+ <span>·</span> 142 MB</div>
 <div class="install">Early release <span>·</span> <a href="#start">Installation guide</a></div>
 </section>
 <section id="preview" class="preview" aria-label="Recorded caption demo">
+<div class="device">
 <div class="screen" id="screen" data-mode="notch">
- <div class="bar" aria-hidden="true"><span><strong>Glance</strong> &nbsp; File &nbsp; Edit &nbsp; View</span><span><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 7v5m4-8v11m4-13v15m4-12v10m4-8v5"/></svg> Thu 9:41</span></div>
- <div class="captions"><span id="en">Could we move the meeting to Thursday?</span><span id="he" lang="he" dir="rtl">נוכל להעביר את הפגישה ליום חמישי?</span></div>
-
+  <div class="bar" aria-hidden="true">
+    <div><strong>Glance</strong><span>File</span><span>Edit</span><span>View</span></div>
+    <div>
+      <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 4Q9-2 16 4M5 7Q9 3.5 13 7M8 10Q9 9 10 10"/></svg>
+      <svg width="22" height="12" viewBox="0 0 22 12" fill="currentColor"><rect x="1" y="1" width="18" height="10" rx="3" fill="none" stroke="currentColor" opacity=".65"/><rect x="2.6" y="2.6" width="14.6" height="6.8" rx="1.5"/><rect x="20.2" y="4" width="1.4" height="4" rx=".7"/></svg>
+      <span>Thu</span>9:41
+    </div>
+  </div>
+  <div class="crown" aria-hidden="true">
+    <div><svg width="19" height="16" viewBox="0 0 19 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M1.5 7v2m4-5v8m4-11v14m4-11v8m4-6v4"/></svg><span id="status">Preview</span></div>
+    <div id="pair">EN → HE</div>
+  </div>
+  <div class="captions" role="group" aria-label="Example captions" aria-describedby="demo-note">
+    <span id="en">Could we move the meeting to Thursday?</span>
+    <span id="he" lang="he" dir="rtl">נוכל להעביר את הפגישה ליום חמישי?</span>
+  </div>
 </div>
-<audio id="demo" src="/demo.mp3" preload="none"></audio>
+</div>
+<audio id="demo" src="/demo.mp3" preload="metadata"></audio>
 <div class="switches">
-<div class="player">
-<button class="play" data-play aria-controls="demo"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2L14 8 4 14Z"/></svg><span>Play demo</span></button>
-<time id="elapsed" aria-hidden="true">0:00 / 0:09</time>
+  <div class="player">
+    <button class="play" data-play aria-controls="demo"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2L14 8 4 14Z"/></svg><span>Play demo</span></button>
+    <div class="timeline">
+      <svg aria-hidden="true" id="wave" viewBox="0 0 240 36" preserveAspectRatio="none"></svg>
+      <input type="range" id="seek" aria-label="Seek in recorded example" min="0" max="9" step="0.1" value="0">
+    </div>
+    <time id="elapsed" aria-hidden="true">0:00 / 0:09</time>
+  </div>
+  <div class="tabs" role="group" aria-label="Caption position">
+    <button data-place="notch" aria-pressed="true"><i></i>Notch</button>
+    <button data-place="top" aria-pressed="false"><i></i>Top</button>
+    <button data-place="bottom" aria-pressed="false"><i></i>Bottom</button>
+    <button data-place="float" aria-pressed="false"><i></i>Floating</button>
+  </div>
+  <button role="switch" aria-checked="true" id="toggle">Hebrew translation <span></span></button>
 </div>
-<div class="tabs" role="group" aria-label="Caption position">
-<button data-place="notch" aria-pressed="true">Notch</button><button data-place="top" aria-pressed="false">Top</button><button data-place="bottom" aria-pressed="false">Bottom</button><button data-place="float" aria-pressed="false">Floating</button></div>
-<button role="switch" aria-checked="true" id="toggle">Hebrew translation <span></span></button></div>
-<p class="demo-note" id="demo-note">Recorded example · English to Hebrew</p>
+<p class="demo-note" id="demo-note">Recorded example · Play the audio and try a different placement.</p>
 <p id="demo-error" role="alert" hidden>Audio unavailable. <a href="/demo.mp3">Open the recording</a></p>
 </section>
-<section class="setup" id="start"><div><h2>Live subtitles.<br><em>One shortcut.</em></h2>
-<p>Speech recognition and translation run on your Mac, even offline. Glance listens to system audio only while captions are on. Your microphone stays off.</p></div>
-<ol>
-<li><b>Open Glance</b><p>This early build is signed locally and hasn’t been notarized by Apple. macOS may block the download. You can <a href="https://github.com/nirtamir2/glance#build-from-source">build from source</a> instead. To install the app, unzip it, move it to Applications and open it. Look for the speech bubble in your menu bar.</p></li>
-<li><b>Choose a spot</b><p>Try the notch, the top or the bottom of the screen. Choose Floating to drag the captions anywhere.</p></li>
-<li><b>Press <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>G</kbd> to listen</b><p>Allow system audio access when prompted. Press the same shortcut to stop. You can copy or save the transcript before the next session.</p></li>
-<li><b>Missed a word?</b><p>Hold <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>B</kbd> to see the last three completed captions. Release to return to the conversation. Glance keeps listening while you look back.</p></li>
-</ol></section>
-<section class="faq"><h2>A few details</h2>
+<section class="setup" id="start">
+  <div class="steps">
+    <h2>Ready for <em>your next call.</em></h2>
+    <ol>
+      <li><h3>Open Glance</h3><p>Unzip the download, move Glance to Applications and open it from the menu bar.</p>
+      <p class="warning">This early release hasn’t been notarized by Apple. If macOS blocks it, you can <a href="https://github.com/nirtamir2/glance#build-from-source">build from source</a>.</p></li>
+      <li><h3>Pick a spot</h3><p>Choose the spoken language and preview your captions. Attach them to the notch, place them at the top or bottom, or drag them anywhere in Floating mode.</p></li>
+      <li><h3>Start and stop <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>G</kbd></span></h3><p>Allow system audio access when prompted. Your microphone stays off. Copy or save your transcript before the next call.</p></li>
+      <li><h3>Look Back <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></span></h3><p>Hold to read the last three captions. Release to catch up. Glance keeps listening while you look back.</p></li>
+    </ol>
+  </div>
+  <figure>
+    <div class="menu-app" aria-hidden="true"><svg width="20" height="17" viewBox="0 0 20 17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.5h12a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7l-4 2.3v-2.3H4A2.5 2.5 0 0 1 1.5 11V4A2.5 2.5 0 0 1 4 1.5ZM5 6h6m2 0h2M5 9h2m2 0h6"/></svg></div>
+    <img src="/controls.png" alt="The Glance menu with four placements, language options and shortcuts for captions and Look Back" width="354" height="463" loading="lazy">
+  </figure>
+</section>
+<section class="faq" id="faq"><h2>A few details</h2><div>
+<details><summary>Is Glance free?</summary><p>Yes. Glance is open source under the <a href="https://github.com/nirtamir2/glance/blob/main/LICENSE">MIT license</a>. The download includes the models. No account, API key or subscription is needed.</p></details>
 <details><summary>What languages can I use?</summary><p>Glance recognizes English and Hebrew speech. Auto mode checks the language after pauses. English can be translated into Hebrew. Switching languages mid-sentence, names, and numbers can trip up the models.</p></details>
 <details><summary>Does it work with headphones?</summary><p>Yes. Glance reads your Mac’s audio output, including calls, podcasts and other sounds from apps. Protected content and some audio routes may be unavailable.</p></details>
 <details><summary>What gets saved?</summary><p>Glance keeps the current transcript in memory until you clear it, successfully start a new session or quit. Audio is never recorded to disk. Copy and Save are always your choice.</p></details>
-<details><summary>What powers Glance?</summary><p>Glance is <a href="https://github.com/nirtamir2/glance">open source</a>. Blood coordinates captions and translation. TinyASR and TinyLID recognize speech. OPUS-MT translates English to Hebrew using CTranslate2. The models are bundled in the download.</p></details></section>
+<details><summary>What powers Glance?</summary><p>Glance is <a href="https://github.com/nirtamir2/glance">open source</a>. Blood coordinates captions and translation. TinyASR and TinyLID recognize speech. OPUS-MT translates English to Hebrew using CTranslate2. The models are bundled in the download.</p></details></div></section>
 </main>
-<footer><span>Glance &nbsp;·&nbsp; Made by <a href="https://github.com/nirtamir2">Nir Tamir</a></span><a href="https://github.com/nirtamir2/glance/issues">Report an issue ↗</a></footer>
+<footer><span><img alt="" src="/glance.svg" width="26" height="26"> Made by <a href="https://github.com/nirtamir2">Nir Tamir</a></span><a href="https://github.com/nirtamir2/glance/issues">Report an issue ↗</a></footer>
 <script src="/site.js"></script></body></html>

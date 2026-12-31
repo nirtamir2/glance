@@ -22,6 +22,7 @@ int smokeTest(NSString *path, NSUInteger language);
 @end
 
 void prepareControls(void);
+void confirmCopy(void);
 void showControls(NSButton *anchor);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count);

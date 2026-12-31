@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "Surface.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -8,7 +9,9 @@ static NSPanel *panel;
 static NSTextField *original, *translation;
 static NSView *historyView;
 static CGFloat floatingOffset, primaryHeight, secondaryHeight;
-static NSView *body, *neck;
+static NSView *body;
+static CaptionSurface *surface;
+static NSTimer *menuWatch;
 static NSTimer *timeout;
 static NSMutableArray<NSArray *> *events;
 static NSData *payload;
@@ -58,20 +61,16 @@ static void preparePanel(void) {
     panel.backgroundColor = NSColor.clearColor;
     panel.opaque = NO;
     panel.hasShadow = YES;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
     panel.hidesOnDeactivate = NO;
     panel.level = NSStatusWindowLevel + 1;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
         NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
     panel.movableByWindowBackground = YES;
-    neck = NSView.new;
-    neck.wantsLayer = YES;
-    neck.layer.backgroundColor = NSColor.blackColor.CGColor;
+    surface = CaptionSurface.new;
+    panel.contentView = surface;
     body = NSView.new;
-    body.wantsLayer = YES;
-    body.layer.cornerRadius = 18;
-    body.layer.cornerCurve = kCACornerCurveContinuous;
-    [panel.contentView addSubview:neck];
-    [panel.contentView addSubview:body];
+    [surface addSubview:body];
     original = label(21,NSColor.whiteColor);
     translation = label(19,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A");
@@ -82,7 +81,32 @@ static void preparePanel(void) {
     [body addSubview:historyView];
 }
 
+// Leave menu titles and status items reachable without shifting the text.
+// Only check the cursor while a real camera strip is being covered.
+static void revealMenuAt(NSPoint cursor) {
+    BOOL reveal = cursor.y >= NSMaxY(panel.frame)-surface.menuHeight-4 &&
+                  cursor.y <= NSMaxY(panel.frame) && cursor.x >= NSMinX(panel.screen.frame) &&
+                  cursor.x <= NSMaxX(panel.screen.frame);
+    if (surface.revealMenu == reveal) return;
+    surface.revealMenu = reveal;
+    surface.needsDisplay = YES;
+    [panel invalidateShadow];
+}
+
+static void watchMenu(BOOL enabled) {
+    if (!enabled) {
+        [menuWatch invalidate];
+        menuWatch = nil;
+        surface.revealMenu = NO;
+    } else {
+        revealMenuAt(NSEvent.mouseLocation);
+        if (!menuWatch) menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES
+            block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation); }];
+    }
+}
+
 void gc_hide(void) {
+    watchMenu(NO);
     [timeout invalidate];
     timeout = nil;
     [panel orderOut:nil];
@@ -122,7 +146,7 @@ static CGFloat fitLine(NSTextField *field, NSString *text, CGFloat width) {
 
 static CGFloat arrangeHistory(NSArray<NSString *> *rows, CGFloat inner) {
     historyView.subviews = @[];
-    CGFloat y = 0;
+    CGFloat y = 3;
     // Coordinates start at the bottom, so lay out newest first.
     for (NSInteger i = rows.count-1; i >= 0; i--) {
         if (!rows[i].length) continue;
@@ -133,10 +157,18 @@ static CGFloat arrangeHistory(NSArray<NSString *> *rows, CGFloat inner) {
         CGFloat h = lineHeight(row,inner);
         row.frame = NSMakeRect(0,y,inner,h);
         [historyView addSubview:row];
-        y += h + (he ? 3 : 14);
+        y += h + (he ? 3 : 12);
+        if (!he && i > 0) {
+            NSBox *divider = [[NSBox alloc] initWithFrame:NSMakeRect(0,y,inner,1)];
+            divider.boxType = NSBoxCustom;
+            divider.borderWidth = 0;
+            divider.fillColor = [NSColor colorWithWhite:1 alpha:0.13];
+            [historyView addSubview:divider];
+            y += 12;
+        }
     }
     NSTextField *heading = label(12,[NSColor colorWithWhite:0.68 alpha:1]);
-    heading.stringValue = @"Look Back   ·   Release to return to live captions";
+    heading.stringValue = @"Look Back    ·    Release to return to live captions";
     heading.frame = NSMakeRect(0,y,inner,17);
     [historyView addSubview:heading];
     return y + 17;
@@ -153,7 +185,8 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, 
     BOOL dock = layout == 0;
     CGFloat inset = dock ? target.safeAreaInsets.top : 0;
     CGFloat width = MIN(NSWidth(area)-32,dock ? 618 : 706);
-    CGFloat inner = width - 40;
+    CGFloat pad = dock ? shoulder : 0;
+    CGFloat inner = width - 48;
     original.hidden = translation.hidden = history != nil;
     historyView.hidden = !history;
     original.textColor = draft ? [NSColor colorWithWhite:0.89 alpha:1] : NSColor.whiteColor;
@@ -169,7 +202,8 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, 
     // A single row of each language plus vertical insets and the interline gap.
     CGFloat anchor = primaryHeight + (second ? secondaryHeight + 32 : 26);
     floatingOffset = history ? 0 : MAX(0,h-anchor);
-    CGFloat x = round(NSMidX(area) - width/2);
+    CGFloat center = inset ? NSMidX(target.frame) : NSMidX(area);
+    CGFloat x = round(center - width/2);
     CGFloat y = dock ? (inset ? NSMaxY(target.frame) - h - inset : NSMaxY(area) - h) :
                 layout == 1 ? NSMinY(area)+MAX(12,60-floatingOffset) : NSMaxY(area)-h-26;
     if (layout == 3) {
@@ -179,18 +213,21 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, 
         y = MAX(NSMinY(area), MIN(p.y-floatingOffset, NSMaxY(area)-h));
     }
     panel.ignoresMouseEvents = layout != 3 || history;
-    [panel setFrame:NSMakeRect(x,y,width,h+inset) display:NO];
-    body.frame = NSMakeRect(0,0,width,h);
-    body.layer.backgroundColor = dock ? NSColor.blackColor.CGColor : [NSColor colorWithWhite:0.055 alpha:0.94].CGColor;
-    body.layer.borderWidth = dock ? 0 : 1;
-    body.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.15].CGColor;
-    body.layer.maskedCorners = dock ? kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner : 15;
-    neck.hidden = !dock || !inset;
-    CGFloat neckWidth = NSWidth(target.frame) - NSWidth(target.auxiliaryTopLeftArea) - NSWidth(target.auxiliaryTopRightArea);
-    neck.frame = NSMakeRect((width-neckWidth)/2,h-1,neckWidth,inset+1);
-    historyView.frame = NSMakeRect(20,13,inner,h-26);
-    original.frame = NSMakeRect(20,h-13-first,inner,first);
-    translation.frame = NSMakeRect(20,13,inner,second);
+    [panel setFrame:NSMakeRect(x-pad,y,width+2*pad,h+inset) display:NO];
+    surface.docked = dock;
+    surface.floating = layout == 3 && !history;
+    surface.menuHeight = inset;
+    surface.cameraWidth = NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea);
+    surface.mode = history ? @"Look Back" : starting ? @"Glance" : live ? @"Live" : @"Preview";
+    surface.languages = (reserve || he.length) ? @"EN  →  HE" :
+        original.alignment == NSTextAlignmentRight ? @"HE" : @"EN";
+    if (history || starting || [text isEqual:@"Listening to system audio…"]) surface.languages = @"";
+    watchMenu(inset > 0);
+    surface.needsDisplay = YES;
+    body.frame = NSMakeRect(pad,0,width,h);
+    historyView.frame = NSMakeRect(24,13,inner,h-26);
+    original.frame = NSMakeRect(24,h-13-first,inner,first);
+    translation.frame = NSMakeRect(24,13,inner,second);
     [panel orderFrontRegardless];
     [timeout invalidate];
     if (history || starting) { timeout = nil; return; }
@@ -261,7 +298,9 @@ uint64_t gc_open(void) {
         NSUInteger saved = [defaults integerForKey:@"Options"];
         if (![defaults boolForKey:@"Seen"]) {
             [defaults setBool:YES forKey:@"Seen"];
-            render(@"Glance is in your menu bar",blockedShortcut ? @"Choose Start Captions to listen." : @"Press ⌥⌘G to start captions.",NO,saved%10,NO,nil);
+            render(blockedShortcut ? @"Open Glance in the menu bar to start." : @"Press ⌥⌘G to start captions.",@"",NO,saved%10,NO,nil);
+            surface.mode = @"Glance";
+            surface.languages = @"";
         }
         return saved;
     }
@@ -272,6 +311,10 @@ uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
 void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showHe, uint64_t count) {
     @autoreleasepool {
         BOOL changed = starting != preparing || live != recording;
+        static BOOL initialized;
+        if (initialized && !changed && finishing == stopping && position == layout &&
+            language == lang && bilingual == showHe && lineCount == count) return;
+        initialized = YES;
         starting = preparing;
         live = recording;
         if (changed) {
@@ -338,7 +381,9 @@ void gc_export(BYTES(bytes),bool save) {
         NSString *text = string(bytes,bytesLen);
         if (!save) {
             [NSPasteboard.generalPasteboard clearContents];
-            [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+            if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString])
+                confirmCopy();
+            else alert(@"Couldn’t copy the transcript. Try Save instead.");
             return;
         }
         NSSavePanel *dialog = NSSavePanel.savePanel;

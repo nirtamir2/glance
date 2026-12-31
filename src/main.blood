@@ -32,9 +32,9 @@ priv fn display(s: Session) needs { Mac } {
     if s.reviewing || s.starting || s.stopping { return }
     if s.previewing {
         if s.language == 1 {
-            Mac.show("אפשר להיפגש ביום חמישי?", "", false, s.position, false)
+            Mac.show("נוכל להעביר את הפגישה ליום חמישי?", "", false, s.position, false)
         } else {
-            Mac.show("Could we meet on Thursday?", if s.translate { "אפשר להיפגש ביום חמישי?" } else { "" }, false, s.position, s.translate)
+            Mac.show("Could we move the meeting to Thursday?", if s.translate { "נוכל להעביר את הפגישה ליום חמישי?" } else { "" }, false, s.position, s.translate)
         }
     } else if !s.visible { Mac.hide() }
     else {
