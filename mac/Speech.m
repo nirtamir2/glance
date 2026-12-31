@@ -1,33 +1,46 @@
 #import "Glance.h"
+#import "Languages.h"
 #import "CaptionWords.h"
 #import "Phrases.h"
 #import "tinyasr.h"
 #import "tinylid.h"
 
-extern const char *gl_hebrew(const char *dir, const char *text);
+extern const char *gl_translate(const char *dir, const char *text, const char *prefix);
 
 NSString *resource(NSString *relative) {
     return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:relative];
 }
 
-NSString *translateText(NSString *text) {
+static NSString *translateText(NSString *text, NSString *code, NSString *target) {
+    NSArray *route = translationRoute(code,target);
+    if (!route.count) return nil;
+    // Only the serial translation worker (or the standalone smoke test) enters here.
+    static NSArray *verified;
+    if (![verified isEqual:route]) {
+        for (NSString *pack in route) if (!verifyPack(pack)) return nil;
+        verified = route;
+    }
     // Fast speech can commit several sentences together. OPUS sometimes ends
     // after the first one. Translate each sentence, keeping one caption ID.
     CFStringTokenizerRef sentences = CFStringTokenizerCreate(NULL,(__bridge CFStringRef)text,
         CFRangeMake(0,text.length),kCFStringTokenizerUnitSentence,
-        (__bridge CFLocaleRef)[NSLocale localeWithLocaleIdentifier:@"en"]);
+        (__bridge CFLocaleRef)[NSLocale localeWithLocaleIdentifier:speechBase(code)]);
     NSMutableArray *parts = NSMutableArray.array;
     while (CFStringTokenizerAdvanceToNextToken(sentences) != kCFStringTokenizerTokenNone) {
         CFRange r = CFStringTokenizerGetCurrentTokenRange(sentences);
         NSString *sentence = [[text substringWithRange:NSMakeRange(r.location,r.length)]
             stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!sentence.length) continue;
-        const char *result = gl_hebrew(resource(@"opus").fileSystemRepresentation,sentence.UTF8String);
-        if (!result || !*result) {
-            CFRelease(sentences);
-            return nil;
+        for (NSString *pack in route) {
+            NSString *prefix = [pack isEqual:@"en-mul"] ? targetToken(target) : nil;
+            const char *result = gl_translate(packFolder(pack).fileSystemRepresentation,sentence.UTF8String,prefix.UTF8String);
+            if (!result || !*result) {
+                CFRelease(sentences);
+                return nil;
+            }
+            sentence = [NSString stringWithUTF8String:result];
         }
-        [parts addObject:[NSString stringWithUTF8String:result]];
+        [parts addObject:sentence];
     }
     CFRelease(sentences);
     return [parts componentsJoinedByString:@" "];
@@ -36,19 +49,22 @@ NSString *translateText(NSString *text) {
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static uint64_t latestDraft;
 
-void gc_request(BYTES(bytes), uint64_t token, bool final) {
+void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     @autoreleasepool {
         static dispatch_queue_t queue;
         if (!queue) queue = dispatch_queue_create("glance.translation", DISPATCH_QUEUE_SERIAL);
         NSString *input = [[NSString alloc] initWithBytes:bytes length:bytesLen encoding:NSUTF8StringEncoding];
+        NSString *code = speechCodes()[source], *target = LanguageChoice.current.target;
         __atomic_store_n(&latestDraft, token, __ATOMIC_RELEASE);
         dispatch_async(queue, ^{
             @autoreleasepool {
                 if (!final && token != __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE)) return;
-                NSString *result = translateText(input);
+                NSString *result = translateText(input,code,target);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (result.length) post(Translated, token, result);
-                    else post(TranslationFailed, 0, @"Hebrew translation failed. Check the bundled OPUS model. Captions still work.");
+                    else if ([LanguageChoice.current.target isEqual:target] && LanguageChoice.current.enabled &&
+                             token == __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE))
+                        post(TranslationFailed, token, @"Couldn’t translate this language pair. Captions still work.");
                 });
             }
         });
@@ -60,6 +76,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
     tinyasr_session *stream;
     TinylidModel *identifier;
     NSUInteger source, quiet;
+    BOOL automatic;
     double committedThrough;
     NSMutableData *pending;
     void (^emit)(BOOL, NSUInteger, NSString *);
@@ -71,9 +88,13 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
     emit = [output copy];
     char error[512] = {};
     NSString *vadPath = resource(@"silero_vad.onnx");
-    for (int i=0; i<2; i++) {
-        if (language != 2 && i != language) continue;
-        models[i] = tinyasr_load_file(resource(i ? @"he.tzf" : @"en-ru-uk.tzf").fileSystemRepresentation,
+    automatic = language == 2;
+    if (language >= speechCodes().count) return nil;
+    for (int i=0; i<(automatic ? 2 : 1); i++) {
+        NSString *pack = speechPack(speechCodes()[automatic ? i : language]);
+        if (!verifyPack(pack)) return nil;
+        NSString *path = [packFolder(pack) stringByAppendingPathComponent:@"speech.tzf"];
+        models[i] = tinyasr_load_file(path.fileSystemRepresentation,
                                       vadPath.fileSystemRepresentation,error,sizeof(error));
         if (!models[i]) return nil;
         tinyasr_set_threads(models[i], 3);
@@ -92,7 +113,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
     char error[512] = {};
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
-    stream = tinyasr_session_new(models[lang], lang ? "he" : "en", NULL,4,0,error,sizeof(error));
+    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
     return stream != NULL;
 }
 
@@ -161,6 +182,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
 
 // Exercise the actual bundled libraries without touching any live audio.
 int smokeTest(NSString *path, NSUInteger language) {
+    NSString *target = LanguageChoice.current.enabled ? LanguageChoice.current.target : nil;
     AVAudioFile *in = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:path] error:nil];
     if (!in || in.processingFormat.sampleRate != 16000 || in.processingFormat.channelCount != 1) return 2;
     __block BOOL partial = NO, final = NO, failed = NO;
@@ -168,9 +190,9 @@ int smokeTest(NSString *path, NSUInteger language) {
         if (!done) { partial = YES; return; }
         final = YES;
         for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
-            printf("%s\t%s\n",lang ? "he" : "en",phrase.UTF8String);
-            if (lang) continue;
-            NSString *result = translateText(phrase);
+            printf("%s\t%s\n",speechCodes()[lang].UTF8String,phrase.UTF8String);
+            if (!translationRoute(speechCodes()[lang],target).count) continue;
+            NSString *result = translateText(phrase,speechCodes()[lang],target);
             if (![result length]) failed = YES;
             else printf("translation\t%s\n",result.UTF8String);
         }

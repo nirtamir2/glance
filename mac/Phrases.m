@@ -6,7 +6,7 @@ static BOOL endsSentence(NSString *token) {
     if (!abbreviations) {
         abbreviations = [NSSet setWithArray:@[@"mr.",@"mrs.",@"ms.",@"dr.",@"prof.",@"e.g.",@"i.e.",@"vs.",@"st."]];
         quotes = [NSCharacterSet characterSetWithCharactersInString:@"\"'”’)]»"];
-        stops = [NSCharacterSet characterSetWithCharactersInString:@".?!…;׃"];
+        stops = [NSCharacterSet characterSetWithCharactersInString:@".?!…;׃。？！؟۔।።"];
     }
     NSString *word = [token stringByTrimmingCharactersInSet:quotes];
     if (!word.length || ![stops characterIsMember:[word characterAtIndex:word.length-1]]) return NO;
@@ -33,6 +33,26 @@ NSString *captionPhrases(NSString *speech) {
     NSMutableArray *words = NSMutableArray.array;
     CGFloat line = 0, total = 0;
     BOOL second = NO;
+    // A Chinese, Japanese or Thai utterance may contain no spaces.
+    // Break on sentence endings and cap unbroken runs without splitting
+    // grapheme clusters or adding spaces to the actual transcript.
+    NSMutableString *segmented = NSMutableString.string;
+    if ([speech rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"。？！"]].location != NSNotFound ||
+        [speech sizeWithAttributes:attributes].width > 887) {
+        __block CGFloat runWidth = 0;
+        [speech enumerateSubstringsInRange:NSMakeRange(0,speech.length)
+            options:NSStringEnumerationByComposedCharacterSequences
+            usingBlock:^(NSString *unit, NSRange range, NSRange enclosing, BOOL *stop) {
+                CGFloat width = [unit sizeWithAttributes:attributes].width;
+                if (runWidth + width > 887) { [segmented appendString:@"\u2028"]; runWidth = 0; }
+                [segmented appendString:unit];
+                if ([@"。？！" containsString:unit]) [segmented appendString:@"\u2028"];
+                if ([unit rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+                    [@"。？！" containsString:unit]) runWidth = 0;
+                else runWidth += width;
+            }];
+        speech = segmented;
+    }
     for (NSString *breath in [speech componentsSeparatedByString:@"\u2028"]) {
         BOOL pause = YES;
         for (NSString *word in [breath componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
@@ -47,7 +67,7 @@ NSString *captionPhrases(NSString *speech) {
                           (total >= 470 && [weak containsObject:lower]));
             // Decide at the first word of the NEXT clause. Never cut backward
             // through words already shown just because the draft grew.
-            if (words.count && (clause || endsSentence(prev) || (wrap && second) ||
+            if (words.count && (clause || endsSentence(prev) || (pause && total > 840) || (wrap && second) ||
                                 total+space+width > 887 || words.count >= 15)) {
                 [parts addObject:[words componentsJoinedByString:@" "]];
                 [words removeAllObjects];

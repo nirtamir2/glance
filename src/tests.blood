@@ -19,13 +19,13 @@ test "late results never replace a newer line and drafts are not saved" {
     let b = feed(mut s, "Next", 0, false, 1400)
     assert b == ""
     assert translated(mut s, first, "שומעים אותי?", 2000) == 1
-    assert s.lines[s.lines.len() - 1].hebrew == ""
+    assert s.lines[s.lines.len() - 1].translation == ""
     assert transcript(s) == "Can you hear me?\nשומעים אותי?\n"
     reset(mut s)
     assert transcript(s).is_empty()
     assert feed(mut s, "New session", 0, true, 2000) == "New session"
     assert translated(mut s, first, "ישן", 2000) == 0
-    assert s.lines[s.lines.len() - 1].hebrew.is_empty()
+    assert s.lines[s.lines.len() - 1].translation.is_empty()
 }
 
 test "reader receives only committed rows, even when translations arrive out of order" {
@@ -59,11 +59,11 @@ test "corrected source invalidates visible Hebrew before the replacement arrives
     assert feed(mut s, "We agreed on 50 percent today", 0, false, 1400) == "We agreed on 50 percent"
     translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 50 אחוז", 2000)
     assert feed(mut s, "We agreed on 50 percent today at noon", 0, false, 1550) == ""
-    assert s.lines[s.lines.len() - 1].hebrew.contains("50")
+    assert s.lines[s.lines.len() - 1].translation.contains("50")
     assert feed(mut s, "We agreed on 15 percent today", 0, true, 1700) == "We agreed on 15 percent today"
-    assert s.lines[s.lines.len() - 1].hebrew == ""
+    assert s.lines[s.lines.len() - 1].translation == ""
     translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 15 אחוז היום", 2000)
-    assert s.lines[s.lines.len() - 1].hebrew.contains("15")
+    assert s.lines[s.lines.len() - 1].translation.contains("15")
     assert !transcript(s).contains("50")
 }
 
@@ -74,7 +74,7 @@ test "late translation cannot revive a changed number while throttled" {
     let old = s.lines[s.lines.len() - 1].id
     assert feed(mut s, "We agreed on 50 percent", 0, false, 1700) == ""
     translated(mut s, old, "סיכמנו על 5", 2000)
-    assert s.lines[s.lines.len() - 1].hebrew.is_empty()
+    assert s.lines[s.lines.len() - 1].translation.is_empty()
     assert feed(mut s, "We agreed on 50 percent", 0, true, 1900) == "We agreed on 50 percent"
 }
 
@@ -89,4 +89,14 @@ test "cancelled startup preserves the last conversation until audio is ready" {
     ready(mut s)
     assert transcript(s).is_empty()
     assert s.listening && !s.starting
+}
+
+test "Spanish requests keep the source and English is skipped when already the target" {
+    let s = Session { target: 0 }
+    let jobs = ingest(mut s, "¿Te va bien a las diez?", 17, true, false, 1000)
+    assert jobs.len() == 1 && jobs[0].source == 17
+    assert translated(mut s, jobs[0].id, "Does ten work for you?", 2000) == 1
+    assert feed(mut s, "Yes.", 0, true, 3000).is_empty()
+    assert transcript(s).contains("Does ten work for you?")
+    assert feed(mut s, "שלום", 1, true, 4000) == "שלום"
 }

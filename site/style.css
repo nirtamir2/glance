@@ -59,7 +59,7 @@ p {color:var(--sub); margin:0; line-height:1.55}
 .meta,.install {display:inline-block}
 .meta span,.install span {padding:0 3px; color:#848293}
 .install:before {content:""; display:inline-block; vertical-align:-2px; height:11px; margin:0 9px; border-left:1px solid #ffffff33}
-.install a,.warning a {color:#d5d2ed; text-decoration-color:#8d87b077}
+.install a,.warning a,.demo-note a,figcaption a,details a {color:#d5d2ed; text-decoration-color:#8d87b077}
 
 /* The camera housing is part of the screen. The wider black strip and the
    text panel share a width, so switching positions never reflows the words. */
@@ -257,6 +257,7 @@ figure:before {
   content:""; position:absolute; inset:-12% -9%; z-index:-1;
   background:radial-gradient(ellipse,#6659ba63,transparent 71%);
 }
+figcaption {margin-top:16px; color:var(--sub); font-size:13px}
 figure img {width:min(100%,354px); height:auto; border-radius:18px; border:1px solid #373744; box-shadow:0 16px 38px #0008}
 .menu-app {display:grid; place-items:center; background:#262532; width:38px; height:26px; border-radius:6px; margin-bottom:14px}
 .menu-app:after {content:""; position:absolute; top:33px; width:14px; height:14px; transform:rotate(45deg); background:#15151a; border:solid #373744; border-width:1px 0 0 1px; border-radius:3px 0 0}

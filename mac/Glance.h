@@ -12,7 +12,8 @@ void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
 void gc_stop(void);
 void gc_start(uint64_t lang);
-NSString *translateText(NSString *text);
+BOOL languagesReady(void);
+void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 
 @interface Recognizer : NSObject

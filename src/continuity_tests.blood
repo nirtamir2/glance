@@ -13,7 +13,7 @@ test "each clause has its own translation and visible start" {
     assert pace(mut s, 3059) == 1 && s.cursor == 0
     assert pace(mut s, 3060) == 0 && s.cursor == 1
     navigate(mut s, 21, true, 3061)
-    assert s.held.text == jobs[0].text && s.held.hebrew == "תכננו להשיק ביום שני,"
+    assert s.held.text == jobs[0].text && s.held.translation == "תכננו להשיק ביום שני,"
     assert review_state(s) == 27
 }
 
@@ -54,7 +54,7 @@ test "a retracted clause cannot pull old words or translations into a revision" 
     assert feed(mut s, "Fifty boxes", 0, false, 2600).is_empty()
     assert s.cursor == 0 && s.lines.len() == 1
     assert translated(mut s, jobs[0].id, "חמש", 2750) == 0
-    assert transcript(s).is_empty() && s.lines[0].hebrew.is_empty()
+    assert transcript(s).is_empty() && s.lines[0].translation.is_empty()
 }
 
 test "wheel steps hold the pair while the transcript advances and follow at live" {
@@ -66,7 +66,7 @@ test "wheel steps hold the pair while the transcript advances and follow at live
     feed(mut s, "Fourth.", 0, true, 1900)
     assert pace(mut s, 6000) == 0 && s.held.text == "Second."
     assert translated(mut s, s.lines[1].id, "שני.", 6050) == 2
-    assert s.held.hebrew == "שני."
+    assert s.held.translation == "שני."
     navigate(mut s, 21, true, 6100)
     navigate(mut s, 21, true, 6200)
     assert s.cursor == 0 && s.held.text == "First."
@@ -86,8 +86,8 @@ test "Look Back freezes a draft including its own translation through correction
     assert frozen != 0 && review_state(s) == 3
     feed(mut s, "Book for fifty.", 0, true, 1500)
     translated(mut s, frozen, "להזמין לחמישה", 1800)
-    assert s.held.text == "Book for five" && s.held.hebrew == "להזמין לחמישה"
-    assert s.lines[0].hebrew.is_empty()
+    assert s.held.text == "Book for five" && s.held.translation == "להזמין לחמישה"
+    assert s.lines[0].translation.is_empty()
     assert transcript(s) == "Book for fifty.\n"
     navigate(mut s, 18, false, 2000)
     assert !s.reviewing && s.visible && s.held.text.is_empty()
@@ -197,7 +197,7 @@ test "silence skips the old line but preserves it for history" {
     assert s.visible
     s.visible = false
     feed(mut s, "משפט חדש", 1, false, 18000)
-    assert s.cursor == 1 && s.lines[1].hebrew.is_empty()
+    assert s.cursor == 1 && s.lines[1].translation.is_empty()
     translated(mut s, s.lines[0].id, "משפט ישן.", 18200)
-    assert s.lines[1].hebrew.is_empty() && s.lines[1].text == "משפט חדש"
+    assert s.lines[1].translation.is_empty() && s.lines[1].text == "משפט חדש"
 }

@@ -19,6 +19,9 @@ static CGFloat opacityAt(NSTextField *field, NSString *word) {
 
 static void testStreaming(void) {
     BOOL reduced = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    LanguageChoice *choice = LanguageChoice.current;
+    [choice chooseSource:@"en"];
+    choice.target = @"he";
     gc_preview(0,0,true,true);
     if (!reduced) {
         NSCAssert([original.stringValue isEqual:@"Could we move"],@"First preview phrase");
@@ -29,7 +32,9 @@ static void testStreaming(void) {
         NSCAssert(!previewStep,@"No lingering preview timer");
     }
     NSCAssert([translation.stringValue containsString:@"חמישי"],@"Preview translation");
-    gc_preview(0,1,true,true);
+    [choice chooseSource:@"he"];
+    choice.target = @"en";
+    gc_preview(0,1,false,true);
     NSCAssert(original.alignment == NSTextAlignmentRight && !translation.stringValue.length,@"RTL preview");
     gc_hide();
     NSCAssert(!previewStep && !timeout,@"No pending preview after hide");
@@ -79,6 +84,7 @@ static void snap(NSView *view,NSString *file){
 }
 #define UTF8(s) (const uint8_t *)s.UTF8String, [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
 static void testWordIntervals(void) {
+    NSCAssert([captionPhrases(@"明天去北京。下午三点见！") isEqual:@"明天去北京。\n下午三点见！"],@"Preserve Chinese spacing");
     double end = 0;
     NSDictionary *one = @{@"text":@"Wait", @"start":@0.1, @"end":@0.4};
     NSDictionary *two = @{@"text":@"wait", @"start":@0.5, @"end":@0.8};
@@ -224,15 +230,36 @@ int main() {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
         NSApp.applicationIconImage=[[NSImage alloc] initWithContentsOfFile:@"build/Glance.icns"];
+        LanguageChoice *choice = LanguageChoice.current;
+        [choice chooseSource:@"es"];
+        choice.target = @"en";
+        choice.enabled = YES;
+        NSCAssert(speechCodes().count == 95 && targetNames().count > 200, @"Speech variants, Auto and translation targets");
+        NSCAssert([speechPack(@"es") isEqual:speechPack(@"pt")],@"Shared pack");
+        NSCAssert(![speechPack(@"fr") isEqual:@"fr-de"],@"Separate speech and translation caches");
+        NSCAssert([translationRoute(@"es",@"en") isEqual:@[@"es-en"]],@"Direct Spanish to English");
+        NSCAssert([translationRoute(@"fr",@"de") isEqual:@[@"fr-de"]],@"French to German");
+        NSCAssert([translationRoute(@"fa",@"pt") isEqual:(@[@"mul-en",@"en-mul"])],@"Multilingual pivot");
+        NSCAssert([targetToken(@"pt") isEqual:@">>por<<"],@"Target tag");
+        for (NSString *source in speechCodes()) {
+            if ([source isEqual:@"auto"]) continue;
+            NSCAssert(speechPack(source).length,@"Every source maps to a pack");
+            if (![source isEqual:@"en"]) NSCAssert(translationRoute(source,@"en").count == 1,@"Every source can translate to English");
+        }
         prepareControls();
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
+        NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
+        NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
         snap(controls.view,@"build/controls.png");
         events = NSMutableArray.array;
         NSCAssert(!controls.clear.enabled && !controls.history.enabled, @"Unavailable actions");
         updateControls(NO,NO,NO,YES,NO,2,1,YES,8,YES);
-        NSCAssert(!controls.translate.enabled && controls.translate.state == NSControlStateValueOff, @"Hebrew mode");
+        [choice chooseSource:@"he"];
+        choice.target = @"en";
+        [controls showChoice];
+        NSCAssert(controls.translate.enabled && [controls.targets.title isEqual:@"English"],@"Hebrew can be translated");
         [controls act:controls.clear];
         NSCAssert(controls.clear.danger && !events.count, @"Confirm before deleting");
         [controls cancelClear];
@@ -262,6 +289,17 @@ int main() {
         snap(controls.view,@"build/live.png");
         p.contentView = nil;
         preparePanel();
+        [choice chooseSource:@"es"];
+        choice.target = @"en";
+        gc_preview(0,[speechCodes() indexOfObject:@"es"],true,false);
+        NSCAssert([original.stringValue containsString:@"jueves"] && [translation.stringValue containsString:@"Thursday"],@"Spanish sample");
+        NSCAssert([surface.languages isEqual:@"ES  →  EN"] && translation.alignment == NSTextAlignmentLeft,@"English translation layout");
+        snap(surface,@"build/spanish-overlay.png");
+        [choice chooseSource:@"ar"];
+        choice.target = @"en";
+        gc_preview(0,[speechCodes() indexOfObject:@"ar"],true,false);
+        NSCAssert(original.alignment == NSTextAlignmentRight && translation.alignment == NSTextAlignmentLeft,@"Arabic to English");
+        gc_hide();
         testStreaming();
         live = YES;
         testWordIntervals();

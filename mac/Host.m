@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "Languages.h"
 #import "CaptionStream.h"
 #import "CaptionFlow.h"
 #import "PanelMotion.h"
@@ -20,7 +21,7 @@ static PanelMotion *panelMotion;
 static NSTextField *original, *translation;
 static CaptionStream *speechStream, *translationStream;
 static NSTimer *previewStep;
-static CaptionFlow *sourceFlow, *hebrewFlow;
+static CaptionFlow *sourceFlow, *targetFlow;
 static CGFloat primaryHeight, secondaryHeight;
 static NSUInteger reviewState;
 static uint64_t leftNotchAt;
@@ -123,7 +124,7 @@ static void preparePanel(void) {
     [body addSubview:viewport(original)];
     [body addSubview:viewport(translation)];
     sourceFlow = [[CaptionFlow alloc] initWithField:original];
-    hebrewFlow = [[CaptionFlow alloc] initWithField:translation];
+    targetFlow = [[CaptionFlow alloc] initWithField:translation];
 }
 
 // Reuse the notch hover check. Redrawing the held translation must not
@@ -201,12 +202,22 @@ void gc_hide(void) {
     [panelMotion dismiss:surface completion:^{
         [panel orderOut:nil];
         [sourceFlow reset];
-        [hebrewFlow reset];
+        [targetFlow reset];
         [panelMotion reset:surface];
     }];
 }
 
-static void render(NSString *text, NSString *he, BOOL stream, NSUInteger layout, BOOL dual) {
+static BOOL rightToLeft(NSString *text) {
+    NSCharacterSet *letters = NSCharacterSet.letterCharacterSet;
+    for (NSUInteger i=0; i<text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if ([letters characterIsMember:c])
+            return (c >= 0x590 && c <= 0x8ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff);
+    }
+    return NO;
+}
+
+static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger layout, BOOL dual) {
     if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSScreen *target = screen;
@@ -221,7 +232,7 @@ static void render(NSString *text, NSString *he, BOOL stream, NSUInteger layout,
     CGFloat width = MIN(NSWidth(area)-32,dock ? 618 : 706);
     CGFloat pad = dock ? shoulder : 0;
     CGFloat inner = width - 48;
-    BOOL rtl = [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0x590,0x70)]].location != NSNotFound;
+    BOOL rtl = rightToLeft(text);
 
     // Reserve independent, top-aligned line boxes for the entire speech turn.
     // The panel never measures its size from a draft, translation or history.
@@ -250,7 +261,10 @@ static void render(NSString *text, NSString *he, BOOL stream, NSUInteger layout,
     panel.ignoresMouseEvents = layout != 3 && !panel.scrollEnabled;
     liveButton.frame = NSMakeRect(NSWidth(frame)-shoulder-24-64,h+floor((inset-30)/2),66,30);
     surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : @"Live";
-    surface.languages = rtl ? @"HE" : dual ? @"EN  →  HE" : @"EN";
+    LanguageChoice *choice = LanguageChoice.current;
+    NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
+    NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
+    surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@  →  %@",from,to] : from;
     if (starting || [text hasPrefix:@"Listening to "]) surface.languages = @"";
     watchMenu(inset > 0);
     surface.needsDisplay = YES;
@@ -260,11 +274,11 @@ static void render(NSString *text, NSString *he, BOOL stream, NSUInteger layout,
     original.frame = original.superview.bounds;
     translation.frame = translation.superview.bounds;
     BOOL changed = [sourceFlow show:text width:inner rtl:rtl];
-    BOOL changedHe = [hebrewFlow show:dual ? he : @"" width:inner rtl:YES];
+    BOOL changedTarget = [targetFlow show:dual ? translated : @"" width:inner rtl:rightToLeft(translated)];
     // After a resume, prime the word clocks at full contrast. Otherwise
     // the next partial would animate all the existing words again.
     if (!stream || changed) [speechStream updateAnimated:stream];
-    if (!stream || changedHe) [translationStream updateAnimated:stream];
+    if (!stream || changedTarget) [translationStream updateAnimated:stream];
     if (!panel.visible || panelMotion.closing) {
         [panel orderFrontRegardless];
         [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),dock ? NSHeight(surface.bounds) : NSMidY(surface.bounds))];
@@ -285,7 +299,7 @@ static NSString *spokenKey(NSString *text) {
         range:NSMakeRange(0,text.length) withTemplate:@""];
 }
 
-void gc_show(BYTES(text),BYTES(he),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
+void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
     @autoreleasepool {
         [advance invalidate];
         advance = nil;
@@ -296,7 +310,7 @@ void gc_show(BYTES(text),BYTES(he),uint64_t layout,bool dual,uint64_t index,uint
         BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
         BOOL append = !manual && !transition;
-        NSString *source = string(text,textLen), *target = string(he,heLen);
+        NSString *source = string(text,textLen), *target = string(translated,translatedLen);
         // Only carry ink within this exact phrase. Never take a translation
         // from a different page, even if the speaker repeats the same words.
         if (hasPhrase && index == displayedIndex && dual && !target.length && translation.stringValue.length) {
@@ -325,15 +339,35 @@ void gc_show(BYTES(text),BYTES(he),uint64_t layout,bool dual,uint64_t index,uint
 void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
     @autoreleasepool {
         resetStreams();
-        NSArray *english = @[@"Could we move", @"the meeting", @"to Thursday?"];
-        NSArray *hebrew = @[@"נוכל להעביר", @"את הפגישה", @"ליום חמישי?"];
-        NSArray *phrases = lang == 1 ? hebrew : english;
-        BOOL reserve = lang != 1 && translate;
+        NSDictionary *samples = @{
+            @"en": @[@"Could we move", @"the meeting", @"to Thursday?"],
+            @"es": @[@"¿Podemos pasar", @"la reunión", @"al jueves?"],
+            @"he": @[@"נוכל להעביר", @"את הפגישה", @"ליום חמישי?"],
+            @"fr": @[@"On peut décaler", @"la réunion", @"à jeudi ?"],
+            @"de": @[@"Können wir", @"das Treffen auf", @"Donnerstag verschieben?"],
+            @"it": @[@"Possiamo spostare", @"la riunione", @"a giovedì?"],
+            @"pt": @[@"Podemos passar", @"a reunião", @"para quinta-feira?"],
+            @"ar": @[@"هل يمكننا", @"نقل الاجتماع", @"إلى يوم الخميس؟"]
+        };
+        NSString *target = LanguageChoice.current.target;
+        NSString *source = lang == 2 ? ([target isEqual:@"en"] ? @"he" : @"en") : speechBase(speechCodes()[lang]);
+        BOOL reserve = translate && ![source isEqual:target];
+        NSArray *phrases = samples[source], *translated = samples[target];
+        if (!phrases || (reserve && !translated)) {
+            // A consistent localized date is also available before a pack downloads.
+            NSDateFormatter *formatter = NSDateFormatter.new;
+            formatter.dateStyle = NSDateFormatterFullStyle;
+            NSDate *day = NSDate.date;
+            formatter.locale = [NSLocale localeWithLocaleIdentifier:source];
+            phrases = @[[formatter stringFromDate:day]];
+            formatter.locale = [NSLocale localeWithLocaleIdentifier:target];
+            translated = @[[formatter stringFromDate:day]];
+        }
         NSUInteger count = phrases.count + (reserve ? 1 : 0);
         BOOL animate = play && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
         void (^show)(NSUInteger) = ^(NSUInteger step) {
             NSArray *prefix = [phrases subarrayWithRange:NSMakeRange(0, MIN(step,phrases.count))];
-            NSString *second = reserve && step == count ? [hebrew componentsJoinedByString:@" "] : @"";
+            NSString *second = reserve && step == count ? [translated componentsJoinedByString:@" "] : @"";
             render([prefix componentsJoinedByString:@" "],second,animate,layout,reserve);
         };
         show(animate ? 1 : count);
@@ -400,11 +434,36 @@ static BOOL otherCopyRunning(NSRunningApplication *current) {
     return NO;
 }
 
+uint64_t gc_target(void) {
+    // Only Auto can emit the same language as its target. The two legacy
+    // IDs correspond to its English and Hebrew recognizers.
+    return [speechCodes() indexOfObject:LanguageChoice.current.target];
+}
+bool gc_translating(void) { return LanguageChoice.current.enabled; }
+
 uint64_t gc_open(void) {
     @autoreleasepool {
         NSArray *args = NSProcessInfo.processInfo.arguments;
-        if (args.count >= 3 && [args[1] isEqual:@"--smoke"]) {
-            exit(smokeTest(args[2],args.count>=4 ? [args[3] integerValue] : 0));
+        if (args.count >= 3 && ([args[1] isEqual:@"--smoke"] || [args[1] isEqual:@"--download"])) {
+            BOOL fetch = [args[1] isEqual:@"--download"];
+            NSUInteger index = fetch ? 2 : 3;
+            NSString *code = args.count > index ? args[index] : @"en";
+            if ([@[@"0",@"1",@"2"] containsObject:code]) code = speechCodes()[code.integerValue];
+            if (![speechCodes() containsObject:code]) exit(2);
+            LanguageChoice *choice = LanguageChoice.current;
+            [choice chooseSource:code];
+            choice.enabled = args.count > index + 1;
+            if (choice.enabled) {
+                choice.target = args[index+1];
+                if (![choice.targets containsObject:choice.target]) exit(2);
+            }
+            if (!fetch) exit(smokeTest(args[2],[speechCodes() indexOfObject:code]));
+            [LanguageDownload.new start:choice.packs completion:^(NSString *error) {
+                if (error) fprintf(stderr,"%s\n",error.UTF8String);
+                exit(error ? 1 : 0);
+            }];
+            [NSRunLoop.mainRunLoop run];
+            exit(1);
         }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -433,10 +492,10 @@ uint64_t gc_open(void) {
         preparePanel();
         panel.delegate = host;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSUInteger saved = [defaults integerForKey:@"Options"];
+        NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
         if (![defaults boolForKey:@"Seen"]) {
             [defaults setBool:YES forKey:@"Seen"];
-            render(blockedShortcut ? @"Open Glance in the menu bar to start." : @"Press ⌥⌘G to start captions.",@"",NO,saved%10,NO);
+            render(@"Choose your languages in the Glance menu.",@"",NO,saved%10,NO);
             surface.mode = @"Glance";
             surface.languages = @"";
         }
@@ -446,12 +505,12 @@ uint64_t gc_open(void) {
 
 uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
 
-void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showHe, uint64_t count, uint64_t review) {
+void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showTranslation, uint64_t count, uint64_t review) {
     @autoreleasepool {
         BOOL changed = starting != preparing || live != recording;
         static BOOL initialized;
         if (initialized && !changed && finishing == stopping && position == layout &&
-            language == lang && bilingual == showHe && lineCount == count && reviewState == review) return;
+            language == lang && bilingual == showTranslation && lineCount == count && reviewState == review) return;
         initialized = YES;
         reviewState = review;
         starting = preparing;
@@ -460,7 +519,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
-            if (preparing || recording) render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showHe && lang != 1);
+            if (preparing || recording) render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showTranslation);
             if (recording) {
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
                                         GetApplicationEventTarget(),0,&historyKey) != noErr) historyKey = NULL;
@@ -471,10 +530,13 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             }
         }
         if (finishing != stopping && stopping) gc_hide();
-        if (position != layout || language != lang || bilingual != showHe)
-            [NSUserDefaults.standardUserDefaults setInteger:layout+10*lang+(showHe ? 0 : 100) forKey:@"Options"];
+        if (position != layout || language != lang || bilingual != showTranslation) {
+            LanguageChoice.current.enabled = showTranslation;
+            [LanguageChoice.current save];
+            [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
+        }
         finishing = stopping;
-        bilingual = showHe;
+        bilingual = showTranslation;
         position = layout;
         language = lang;
         lineCount = count;
@@ -489,6 +551,10 @@ Event gc_next(void) {
                 NSArray *event = events.firstObject;
                 [events removeObjectAtIndex:0];
                 Action action = [event[0] unsignedLongLongValue];
+                if (action == Toggle && !live && !starting && !languagesReady()) {
+                    downloadLanguages(item.button);
+                    continue;
+                }
                 NSString *value = event[2];
                 if (action == Partial || action == Final) value = captionPhrases(value);
                 if (action == Final && [events.firstObject.firstObject unsignedLongLongValue] == Partial)

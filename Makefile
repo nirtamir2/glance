@@ -24,11 +24,12 @@ build/Glance.icns: site/glance.svg scripts/icon.swift
 	swift scripts/icon.swift
 	iconutil -c icns build/Glance.iconset
 
-$(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance.icns scripts/licenses.sh THIRD_PARTY.md assets/Silero-LICENSE.txt LICENSE Makefile
-	mkdir -p $(RES)/opus
+$(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance.icns scripts/licenses.sh THIRD_PARTY.md assets/Silero-LICENSE.txt assets/languages.json LICENSE Makefile
+	mkdir -p $(RES)
+	rm -f $(RES)/*.tzf
+	rm -rf $(RES)/opus
 	cp mac/Info.plist $(APP)/Contents/
-	cp build/Glance.icns .deps/models/*.tzf .deps/models/*.onnx .deps/models/*.bin $(RES)/
-	cp .deps/models/opus/* $(RES)/opus/
+	cp build/Glance.icns assets/languages.json .deps/models/silero_vad.onnx .deps/models/tinylid.bin $(RES)/
 	bash scripts/licenses.sh
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)
@@ -44,7 +45,7 @@ test: check all
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -Imac tests/overlay.m -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac tests/overlay.m mac/Languages.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

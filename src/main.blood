@@ -16,7 +16,9 @@ priv extern service Mac {
     fn hide() = "gc_hide"
     fn start(lang: u64) = "gc_start"
     fn stop() = "gc_stop"
-    fn request(text: [u8], id: u64, final_line: bool) = "gc_request"
+    fn target() -> u64 = "gc_target"
+    fn translating() -> bool = "gc_translating"
+    fn request(text: [u8], id: u64, final_line: bool, source: u64) = "gc_request"
     fn now() -> u64 = "gc_now"
     fn export_text(text: [u8], save: bool) = "gc_export"
     fn alert(text: [u8]) = "gc_alert"
@@ -33,14 +35,14 @@ priv fn display(mut s: Session) needs { Mac } {
     if s.previewing {
         Mac.preview(s.position, s.language, s.translate, false)
     } else if s.reviewing {
-        let he = if s.translate { s.held.hebrew.clone() } else { "" }
-        Mac.show(s.held.text, he, s.position, s.translate && s.language != 1, s.cursor, s.held.seen, true, 0)
+        let he = if s.translate { s.held.translation.clone() } else { "" }
+        Mac.show(s.held.text, he, s.position, s.translate, s.cursor, s.held.seen, true, 0)
     } else if !s.visible || s.lines.is_empty() { Mac.hide() }
     else {
         let delay = pace(mut s, Mac.now())
         let row = s.lines[s.cursor]
-        let he = if s.translate { row.hebrew.clone() } else { "" }
-        Mac.show(row.text, he, s.position, s.translate && s.language != 1, s.cursor, row.seen, false, delay)
+        let he = if s.translate { row.translation.clone() } else { "" }
+        Mac.show(row.text, he, s.position, s.translate, s.cursor, row.seen, false, delay)
     }
 }
 
@@ -63,15 +65,17 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         display(mut s)
     } else if e.kind == 3 && !s.listening && !s.starting {
         s.language = e.arg
+        s.translate = Mac.translating()
+        s.target = Mac.target()
         if s.previewing { display(mut s) }
     } else if e.kind == 4 {
         s.translate = !s.translate
         if s.listening && s.translate && !s.lines.is_empty() {
             let i = std.num.min(s.cursor, s.lines.len() - 1)
-            if s.lines[i].source == 0 && s.lines[i].hebrew.is_empty() {
+            if s.lines[i].source != s.target && s.lines[i].translation.is_empty() {
                 let text = s.lines[i].text.clone()
                 let job = request_line(mut s, i, text, true, Mac.now())
-                Mac.request(job.text, job.id, job.complete)
+                Mac.request(job.text, job.id, job.complete, job.source)
             }
         }
         display(mut s)
@@ -85,7 +89,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.hide()
     } else if (e.kind == 9 || e.kind == 10 || e.kind == 24) && s.listening {
         let jobs = ingest(mut s, payload(), e.arg, e.kind != 9, e.kind == 24, Mac.now())
-        for job in jobs { Mac.request(job.text, job.id, job.complete) }
+        for job in jobs { Mac.request(job.text, job.id, job.complete, job.source) }
         if !s.reviewing && e.kind != 24 { display(mut s) }
     } else if e.kind == 11 {
         let row = translated(mut s, e.arg, payload(), Mac.now())
@@ -120,14 +124,14 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         let previous = s.held.id
         navigate(mut s, e.kind, e.arg == 1, Mac.now())
         display(mut s)
-        if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true) }
+        if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true, s.held.source) }
     }
 }
 
 pub fn main() {
     provide { Mac } {
         let prefs = Mac.open()
-        let s = Session { position: prefs % 10, language: prefs / 10 % 10, translate: prefs < 100 }
+        let s = Session { position: prefs % 10, language: prefs / 10, translate: Mac.translating(), target: Mac.target() }
         while true {
             Mac.status(s.listening, s.starting, s.stopping, s.position, s.language, s.translate, s.committed, review_state(s))
             let e = Mac.next()

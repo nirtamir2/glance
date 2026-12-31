@@ -3,6 +3,8 @@
 #include <sentencepiece_processor.h>
 #include <string>
 #include <memory>
+#include <list>
+#include <algorithm>
 
 namespace {
 struct Engine {
@@ -14,8 +16,9 @@ struct Engine {
         if (!source.Load(directory + "/source.spm").ok() || !target.Load(directory + "/target.spm").ok())
             throw std::runtime_error("Tokenizer unavailable");
     }
-    std::string translate(const char *text) {
+    std::string translate(const char *text, const char *prefix) {
         auto tokens = source.EncodeAsPieces(text);
+        if (prefix && *prefix) tokens.insert(tokens.begin(), prefix);
         tokens.emplace_back("</s>");
         ctranslate2::TranslationOptions options;
         options.beam_size = 4;
@@ -27,11 +30,20 @@ struct Engine {
 };
 }
 
-extern "C" const char *gl_hebrew(const char *dir, const char *text) noexcept {
+extern "C" const char *gl_translate(const char *dir, const char *text, const char *prefix) noexcept {
     try {
-        static Engine engine(dir);
+        // Two pivot legs plus the alternate input in Auto mode. All calls
+        // are serialized on the translation queue.
+        static std::list<std::pair<std::string, std::unique_ptr<Engine>>> engines;
+        auto it = std::find_if(engines.begin(), engines.end(), [dir](const auto &p) { return p.first == dir; });
+        if (it == engines.end()) {
+            if (engines.size() == 3) engines.pop_back();
+            engines.emplace_front(dir, std::make_unique<Engine>(dir));
+        } else {
+            engines.splice(engines.begin(), engines, it);
+        }
         static std::string output;
-        output = engine.translate(text);
+        output = engines.front().second->translate(text, prefix);
         return output.c_str();
     } catch (...) {
         return nullptr;

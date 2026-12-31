@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "Languages.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned c) {
@@ -126,7 +127,11 @@ static NSPopover *popover;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
-@property NSPopUpButton *languages;
+@property NSPopUpButton *languages, *targets;
+@property LanguageDownload *download;
+@property NSTimer *progressTimer;
+@property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
+@property NSArray *downloading;
 @property NSMutableArray<LayoutChoice *> *placements;
 @property NSTimer *clearTimer, *feedbackTimer;
 @end
@@ -193,21 +198,26 @@ static NSPopover *popover;
         [_placements addObject:b];
     }
     [self divider:219];
-    [self text:@"Spoken language" frame:NSMakeRect(16,185,160,18) size:13 color:0xe1e2e9];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(182,180,156,28)];
-    [_languages addItemsWithTitles:@[@"English",@"Hebrew",@"Auto · EN + HE"]];
-    _languages.tag = Language;
-    _languages.target = self;
-    _languages.action = @selector(act:);
-    _languages.font = [NSFont systemFontOfSize:12];
+    [self text:@"Spoken language" frame:NSMakeRect(16,185,132,18) size:13 color:0xe1e2e9];
+    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,146,94,18) size:13 color:0xe1e2e9];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,180,194,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,144,28)];
+    for (NSPopUpButton *menu in @[_languages,_targets]) {
+        menu.tag = Language;
+        menu.target = self;
+        menu.action = @selector(act:);
+        menu.font = [NSFont systemFontOfSize:12];
+        [self.view addSubview:menu];
+    }
     [_languages setAccessibilityLabel:@"Spoken language"];
-    [self.view addSubview:_languages];
-    _translationLabel = [self text:@"Translate to Hebrew" frame:NSMakeRect(16,146,260,18) size:13 color:0xe1e2e9];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(298,143,40,25)];
+    [_targets setAccessibilityLabel:@"Translation language"];
+    [self fillMenu:_languages codes:speechCodes()];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,143,40,25)];
+    _translate.controlSize = NSControlSizeSmall;
     _translate.tag = Translate;
     _translate.target = self;
     _translate.action = @selector(act:);
-    [_translate setAccessibilityLabel:@"Translate to Hebrew"];
+    [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
     _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
@@ -222,6 +232,81 @@ static NSPopover *popover;
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
 }
+- (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes {
+    [menu removeAllItems];
+    BOOL spoken = menu == _languages;
+    NSArray *quick = spoken ? @[@"auto",@"en",@"es",@"he"] : @[@"en",@"es",@"he"];
+    NSMutableArray *rest = codes.mutableCopy;
+    [rest removeObjectsInArray:quick];
+    for (NSArray *section in @[quick,rest]) {
+        if (section == rest) [menu.menu addItem:NSMenuItem.separatorItem];
+        for (NSString *code in section) {
+            if (section == quick && ![codes containsObject:code]) continue;
+            [menu addItemWithTitle:spoken ? speechName(code) : targetNames()[code]];
+            menu.lastItem.representedObject = code;
+        }
+    }
+}
+
+- (void)showChoice {
+    LanguageChoice *choice = LanguageChoice.current;
+    if (![_menuSource isEqual:choice.source]) {
+        _menuSource = choice.source;
+        [self fillMenu:_targets codes:choice.targets];
+        [_languages selectItemAtIndex:[_languages indexOfItemWithRepresentedObject:choice.source]];
+    }
+    [_targets selectItemAtIndex:[_targets indexOfItemWithRepresentedObject:choice.target]];
+    _translate.state = choice.enabled;
+    _translationLabel.textColor = rgb(choice.enabled ? 0xe1e2e9 : 0xadadba);
+    _targets.toolTip = _targets.enabled ? targetNames()[choice.target] : @"Stop captions to change the translation language.";
+}
+
+- (void)refreshDownload {
+    if (!_languages.enabled) return;
+    BOOL ready = languagesReady();
+    _start.active = NO;
+    _start.title = _download ? @"Cancel download" : _downloadError ? @"Retry download" :
+                   ready ? @"Start captions" : @"Download language packs";
+    _start.symbol = _download ? @"xmark.circle" : ready ? @"waveform" : @"arrow.down.circle";
+    _start.shortcut = ready ? _idleShortcut : @"";
+    _start.needsDisplay = YES;
+    _note.toolTip = _downloadError;
+    LanguageChoice *choice = LanguageChoice.current;
+    BOOL pivot = choice.enabled && (translationRoute(choice.source,choice.target).count == 2 ||
+        ([choice.source isEqual:@"auto"] && translationRoute(@"he",choice.target).count == 2));
+    _note.stringValue = _download ? _download.status : _downloadError ? @"Download failed · Hover for details" :
+        !ready ? @"Download once to use offline" : pivot ? @"On device · Via English" : _idleNote;
+}
+
+- (void)cancelDownload {
+    [_download cancel];
+    _download = nil;
+    _downloadError = nil;
+    [_progressTimer invalidate];
+    _progressTimer = nil;
+}
+
+- (void)fetchSelection {
+    NSArray *packs = LanguageChoice.current.packs;
+    if (_download && packs.count >= _downloading.count &&
+        [[packs subarrayWithRange:NSMakeRange(0,_downloading.count)] isEqual:_downloading]) return;
+    [self cancelDownload];
+    if (!languagesReady()) {
+        _downloading = packs;
+        _download = LanguageDownload.new;
+        [_download start:packs completion:^(NSString *error) {
+            [self cancelDownload];
+            self.downloadError = error;
+            if (!error && ![packs isEqual:LanguageChoice.current.packs]) [self fetchSelection];
+            else [self refreshDownload];
+        }];
+        _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
+            [self refreshDownload];
+        }];
+    }
+    [self refreshDownload];
+}
+
 - (void)cancelClear {
     [_clearTimer invalidate];
     _clearTimer = nil;
@@ -235,6 +320,30 @@ static NSPopover *popover;
 }
 - (void)act:(NSControl *)control {
     NSUInteger kind = control.tag;
+    if (kind == Toggle && _download) {
+        [self cancelDownload];
+        [self refreshDownload];
+        return;
+    }
+    if (kind == Toggle && _languages.enabled && !languagesReady()) {
+        [self fetchSelection];
+        return;
+    }
+    if (kind == Language || kind == Translate) {
+        LanguageChoice *choice = LanguageChoice.current;
+        if (control == _languages) [choice chooseSource:_languages.selectedItem.representedObject];
+        else if (control == _targets) {
+            choice.target = _targets.selectedItem.representedObject;
+            choice.enabled = YES;
+        } else choice.enabled = _translate.state == NSControlStateValueOn;
+        [choice save];
+        [self showChoice];
+        if (_languages.enabled) {
+            [self fetchSelection];
+            post(Language,[speechCodes() indexOfObject:choice.source],nil);
+        } else post(Translate,0,nil);
+        return;
+    }
     if (kind == Quit) { gc_stop(); [NSApp terminate:nil]; return; }
     if (kind == LookBack && _history.active) kind = ReturnToLive;
     if (kind == Clear && !_clearTimer) {
@@ -245,14 +354,24 @@ static NSPopover *popover;
         return;
     }
     [self cancelClear];
-    NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location :
-                     kind == Language ? _languages.indexOfSelectedItem : 0;
+    NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location : 0;
     if (kind == Toggle || kind == SaveText) [popover performClose:nil];
     post(kind,arg,nil);
 }
 @end
 
 static Controls *controls;
+
+BOOL languagesReady(void) {
+    if (controls.download) return NO;
+    for (NSString *pack in LanguageChoice.current.packs) if (!packInstalled(pack)) return NO;
+    return YES;
+}
+
+void downloadLanguages(NSButton *anchor) {
+    if (!popover.shown) showControls(anchor);
+    if (!controls.download) [controls fetchSelection];
+}
 
 void confirmCopy(void) {
     [controls.feedbackTimer invalidate];
@@ -307,13 +426,19 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
         b.state = b.location == pos;
         [b setAccessibilityValue:@(b.state)];
     }
-    controls.languages.enabled = !live && !starting;
-    controls.languages.toolTip = live ? @"Stop captions to change language" : nil;
-    [controls.languages selectItemAtIndex:lang];
-    controls.translate.state = translate && lang != 1;
-    controls.translate.enabled = lang != 1;
-    controls.translationLabel.stringValue = lang == 1 ? @"Already in Hebrew" : @"Translate to Hebrew";
-    controls.translationLabel.textColor = rgb(lang == 1 ? 0xadadba : 0xe1e2e9);
+    controls.languages.enabled = controls.targets.enabled = !live && !starting && !finishing;
+    controls.languages.toolTip = live ? @"Stop captions to change language" : @"Type a language name in the menu";
+    [controls showChoice];
+    controls.translate.enabled = !starting && !finishing;
+    if (live && !translate) {
+        for (NSString *pack in requiredPacks(LanguageChoice.current.source,LanguageChoice.current.target))
+            if (!packInstalled(pack)) controls.translate.enabled = NO;
+    }
+    if (controls.languages.enabled) {
+        controls.idleNote = controls.note.stringValue;
+        controls.idleShortcut = controls.start.shortcut;
+        [controls refreshDownload];
+    }
     controls.clipButton.enabled = controls.save.enabled = count > 0;
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];

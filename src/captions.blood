@@ -4,7 +4,7 @@ namespace glance
 // only the draft suffix. Both lanes share the same cursor, including in review.
 priv struct Line {
     text: str = ""
-    hebrew: str = ""
+    translation: str = ""
     source: u64 = 0
     seen: u64 = 0
     id: u64 = 0
@@ -19,6 +19,7 @@ priv struct Request {
     id: u64
     text: str
     complete: bool
+    source: u64
 }
 
 priv struct Session {
@@ -38,6 +39,7 @@ priv struct Session {
     translate: bool = true
     position: u64 = 0
     language: u64 = 0
+    target: u64 = 1
     visible: bool = false
 }
 
@@ -63,7 +65,7 @@ priv fn request_line(mut s: Session, i: u64, text: str, complete: bool, now: u64
     s.lines[i].requested = text.clone()
     s.lines[i].last_request = now
     s.lines[i].guaranteed = complete
-    Request { id: s.serial, text: text.clone(), complete }
+    Request { id: s.serial, text: text.clone(), complete, source: s.lines[i].source }
 }
 
 // Phrases arrive together so a single recognizer change is applied atomically.
@@ -84,7 +86,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         if s.lines[i].text != part && i < first_change { first_change = i }
         let candidate = if complete { part.clone() } else { repeated_prefix(s.lines[i].text, part) }
         if !still_matches(part, s.lines[i].shown) {
-            s.lines[i].hebrew = ""
+            s.lines[i].translation = ""
             s.lines[i].shown = ""
             s.lines[i].translated_at = 0
         }
@@ -93,7 +95,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
             s.lines[i].requested = ""
         }
         s.lines[i].text = part.clone()
-        if !s.translate || language != 0 || candidate.is_empty() { continue }
+        if !s.translate || language == s.target || candidate.is_empty() { continue }
         let next = candidate != s.lines[i].requested && now >= s.lines[i].last_request + 650
         // The worker may cancel drafts, but a full clause already in flight
         // survives a commit. Keep its token so the first result can be used.
@@ -134,18 +136,18 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
 priv fn translated(mut s: Session, id: u64, result: str, now: u64) -> u64 {
     if id == 0 { return 0 }
     if s.reviewing && s.held.id == id {
-        s.held.hebrew = result.clone()
+        s.held.translation = result.clone()
         return 0
     }
     let i = s.lines.len()
     while i > 0 {
         i -= 1
         if s.lines[i].id == id {
-            if s.lines[i].hebrew != result { s.lines[i].translated_at = now }
-            s.lines[i].hebrew = result.clone()
+            if s.lines[i].translation != result { s.lines[i].translated_at = now }
+            s.lines[i].translation = result.clone()
             s.lines[i].shown = s.lines[i].requested.clone()
-            if s.reviewing && i == s.cursor && s.held.text == s.lines[i].text && s.held.hebrew.is_empty() {
-                s.held.hebrew = result.clone()
+            if s.reviewing && i == s.cursor && s.held.text == s.lines[i].text && s.held.translation.is_empty() {
+                s.held.translation = result.clone()
             }
             return i + 1
         }
@@ -157,8 +159,8 @@ priv fn transcript(s: Session) -> str {
     let rows: Vec<str> = []
     for i in 0..s.committed {
         rows.push(s.lines[i].text.clone())
-        if s.lines[i].shown == s.lines[i].text && !s.lines[i].hebrew.is_empty() {
-            rows.push(s.lines[i].hebrew.clone())
+        if s.lines[i].shown == s.lines[i].text && !s.lines[i].translation.is_empty() {
+            rows.push(s.lines[i].translation.clone())
         }
         rows.push("")
     }
@@ -192,8 +194,8 @@ priv fn reading_deadline(s: Session) -> u64 {
     let row = s.lines[s.cursor]
     let words = row.text.split(" ").len()
     let start = s.entered
-    if s.translate && !row.hebrew.is_empty() {
-        words = std.num.max(words, row.hebrew.split(" ").len())
+    if s.translate && !row.translation.is_empty() {
+        words = std.num.max(words, row.translation.split(" ").len())
         start = std.num.max(start, row.translated_at)
     }
     let duration = std.num.clamp(450 + words * 210, 1500, 3500)
@@ -223,8 +225,8 @@ priv fn hold(mut s: Session, index: u64) {
     s.cursor = index
     s.reviewing = true
     let row = s.lines[index]
-    s.held = Line { text: row.text.clone(), hebrew: row.hebrew.clone(), seen: row.seen, source: row.source }
-    if s.translate && row.source == 0 && index >= s.committed && row.shown != row.text {
+    s.held = Line { text: row.text.clone(), translation: row.translation.clone(), seen: row.seen, source: row.source }
+    if s.translate && row.source != s.target && index >= s.committed && row.shown != row.text {
         s.serial += 1
         s.held.id = s.serial
     }

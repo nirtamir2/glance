@@ -70,7 +70,7 @@
   </div>
   <button role="switch" aria-checked="true" id="toggle">English translation <span></span></button>
 </div>
-<p class="demo-note" id="demo-note">Spanish → English is only available in this web demo.<span id="drag-tip" hidden> Drag the captions or use the arrow keys to move them.</span></p>
+<p class="demo-note" id="demo-note">Scripted demo · Spanish → English requires the <a href="https://github.com/nirtamir2/glance#build-from-source">source build</a>.<span id="drag-tip" hidden> Drag the captions or use the arrow keys to move them.</span></p>
 <p id="demo-error" role="alert" hidden>Audio unavailable. <a href="/demo.mp3">Open the recording</a></p>
 </section>
 <section class="setup" id="start">
@@ -79,22 +79,23 @@
     <ol>
       <li><h3>Open Glance</h3><p>Unzip the download, move Glance to Applications and open it from the menu bar.</p>
       <p class="warning">This early release hasn’t been notarized by Apple. If macOS blocks it, you can <a href="https://github.com/nirtamir2/glance#build-from-source">build from source</a>.</p></li>
-      <li><h3>Pick a spot</h3><p>Choose the spoken language and preview your captions. Attach them to the notch, place them at the top or bottom, or drag them anywhere in Floating mode.</p></li>
+      <li><h3>Pick a spot</h3><p>Choose the spoken language and a translation, then preview your captions at the notch, top or bottom. In Floating mode, drag them anywhere.</p></li>
       <li><h3>Start and stop <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>G</kbd></span></h3><p>Allow system audio access when prompted. Your microphone stays off. Copy or save your transcript before the next call.</p></li>
       <li><h3>Look Back <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></span></h3><p>Hold to read the last three captions. Release to catch up. Glance keeps listening while you look back.</p></li>
     </ol>
   </div>
   <figure>
     <div class="menu-app" aria-hidden="true"><svg width="20" height="17" viewBox="0 0 20 17" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.5h12a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7l-4 2.3v-2.3H4A2.5 2.5 0 0 1 1.5 11V4A2.5 2.5 0 0 1 4 1.5ZM5 6h6m2 0h2M5 9h2m2 0h6"/></svg></div>
-    <img src="/controls.png" alt="The Glance menu with four placements, language options and shortcuts for captions and Look Back" width="354" height="463" loading="lazy">
+    <img src="/controls.png" alt="Glance set to caption Spanish and translate to English" width="354" height="463" loading="lazy">
+    <figcaption>Spanish → English in the <a href="https://github.com/nirtamir2/glance#build-from-source">source build</a></figcaption>
   </figure>
 </section>
 <section class="faq" id="faq"><h2>A few details</h2><div>
-<details><summary>Is Glance free?</summary><p>Yes. Glance is open source under the <a href="https://github.com/nirtamir2/glance/blob/main/LICENSE">MIT license</a>. The download includes the models. No account, API key or subscription is needed.</p></details>
-<details><summary>What languages can I use?</summary><p>The Mac app captions English and Hebrew and can translate English into Hebrew. Auto mode checks the language after pauses. The Spanish conversation is a scripted example for this page. The app doesn’t support Spanish.</p></details>
+<details><summary>Is Glance free?</summary><p>Yes. Glance is open source under the <a href="https://github.com/nirtamir2/glance/blob/main/LICENSE">MIT license</a>. No account, API key or subscription is needed.</p></details>
+<details><summary>What languages can I use?</summary><p>The <a href="https://github.com/nirtamir2/glance#language-packs">source build</a> offers 94 speech choices, including dialects and scripts. Choose Spanish and turn on English translation to try the pair shown here. Glance downloads the packs once, then works offline. The v0.4 download supports English and Hebrew.</p></details>
 <details><summary>Does it work with headphones?</summary><p>Yes. Glance reads your Mac’s audio output, including calls, podcasts and other sounds from apps. Protected content and some audio routes may be unavailable.</p></details>
 <details><summary>What gets saved?</summary><p>Glance keeps the current transcript in memory until you clear it, successfully start a new session or quit. Audio is never recorded to disk. Copy and Save are always your choice.</p></details>
-<details><summary>What powers Glance?</summary><p>Glance is <a href="https://github.com/nirtamir2/glance">open source</a>. Blood coordinates captions and translation. TinyASR and TinyLID recognize speech. CTranslate2 runs the OPUS-MT translation model. The models are bundled in the download.</p></details></div></section>
+<details><summary>What powers Glance?</summary><p>Glance is <a href="https://github.com/nirtamir2/glance">open source</a>. Blood coordinates captions and translation. TinyASR and TinyLID recognize speech. CTranslate2 runs the OPUS-MT translation model. The v0.4 download includes its models. The source build downloads only the languages you choose.</p></details></div></section>
 </main>
 <footer><span><img alt="" src="/glance.svg" width="26" height="26"> Made by <a href="https://github.com/nirtamir2">Nir Tamir</a></span><a href="https://github.com/nirtamir2/glance/issues">Report an issue ↗</a></footer>
 <script src="/site.js"></script></body></html>
