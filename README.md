@@ -3,7 +3,7 @@
 
 <p align="center">Live multilingual captions for the audio playing on your Mac.<br>Choose a spoken language and an optional translation. Both run on device.</p>
 
-<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
 ![Glance web demo showing Spanish captions and an English translation below a MacBook notch](site/social.png)
 
@@ -11,7 +11,7 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 
 ## Quick start
 
-1. Download and unzip **Glance.zip**, or open **Glance.dmg** from the [latest release](https://github.com/nirtamir2/glance/releases/latest), then move Glance to Applications. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. You can also build from source below.
+1. Download [**Glance.dmg**](https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg), open it and drag Glance to Applications. Or install with Homebrew: `brew install --cask nirtamir2/tap/glance`. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. A zip is also on the [latest release](https://github.com/nirtamir2/glance/releases/latest) page. You can also build from source below.
 2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
 3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
