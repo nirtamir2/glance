@@ -233,6 +233,17 @@ priv fn hold(mut s: Session, index: u64, now: u64) {
     }
 }
 
+// Anchor the request to the words being read, including a held draft.
+// Reviewing an earlier question must never send later speech.
+priv fn reply_context(s: Session) -> str {
+    let lines: Vec<str> = []
+    let end = std.num.min(s.cursor, s.lines.len())
+    let start = if end > 4 { end - 4 } else { 0 }
+    for i in start..end { lines.push(s.lines[i].text.clone()) }
+    lines.push(s.held.text.clone())
+    std.text.join(lines, "\n")
+}
+
 priv fn resume(mut s: Session) {
     s.reviewing = false
     s.scroll_review = false

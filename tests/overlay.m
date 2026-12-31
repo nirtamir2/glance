@@ -1,3 +1,6 @@
+#import "ReplyModel.m"
+#import "CopilotSettings.m"
+#import "ReplyLine.m"
 #import "Surface.m"
 #import "CaptionWords.h"
 #import "CaptionStream.m"
@@ -83,6 +86,8 @@ static void snap(NSView *view,NSString *file){
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES];
 }
 #define UTF8(s) (const uint8_t *)s.UTF8String, [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
+#import "replies.m"
+
 static void testWordIntervals(void) {
     NSCAssert([captionPhrases(@"明天去北京。下午三点见！") isEqual:@"明天去北京。\n下午三点见！"],@"Preserve Chinese spacing");
     double end = 0;
@@ -313,6 +318,7 @@ int main() {
         NSCAssert(original.alignment == NSTextAlignmentRight && translation.alignment == NSTextAlignmentLeft,@"Arabic to English");
         gc_hide();
         testStreaming();
+        testReplies();
         live = YES;
         testWordIntervals();
         testFastSpeech();

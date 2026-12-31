@@ -6,11 +6,12 @@ typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired
+    ReviewExpired, SuggestReply
 };
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
 void gc_stop(void);
+void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *));
 void gc_start(uint64_t lang);
 BOOL languagesReady(void);
 void downloadLanguages(NSButton *anchor);

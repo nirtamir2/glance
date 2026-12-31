@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "Copilot.h"
 #import "Languages.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -179,6 +180,9 @@ static NSPopover *popover;
     [quit setAccessibilityLabel:quit.toolTip];
     _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,351,318,42) action:Toggle];
     [self text:@"Placement" frame:NSMakeRect(16,313,140,18) size:13 color:0xe1e2e9];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(165,308,88,28) action:SuggestReply];
+    copilot.toolTip = @"Set up suggested replies and choose a model";
+    copilot.action = @selector(openCopilot:);
     _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,308,86,28) action:Preview];
     _placements = NSMutableArray.array;
     const NSUInteger order[] = {0,2,1,3};
@@ -317,6 +321,10 @@ static NSPopover *popover;
 - (void)viewDidDisappear {
     [super viewDidDisappear];
     [self cancelClear];
+}
+- (void)openCopilot:(id)sender {
+    [popover close];
+    showCopilotSettings();
 }
 - (void)act:(NSControl *)control {
     NSUInteger kind = control.tag;

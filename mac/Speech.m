@@ -49,14 +49,28 @@ static NSString *translateText(NSString *text, NSString *code, NSString *target)
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static uint64_t latestDraft;
 
+static dispatch_queue_t translationQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("glance.translation", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+// Smaller models sometimes return just the spoken reply. Reuse the selected
+// language pack without altering the caption queue's latest draft token.
+void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
+    dispatch_async(translationQueue(), ^{
+        NSString *translation = translateText(text,source,target);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(translation); });
+    });
+}
+
 void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     @autoreleasepool {
-        static dispatch_queue_t queue;
-        if (!queue) queue = dispatch_queue_create("glance.translation", DISPATCH_QUEUE_SERIAL);
         NSString *input = [[NSString alloc] initWithBytes:bytes length:bytesLen encoding:NSUTF8StringEncoding];
         NSString *code = speechCodes()[source], *target = LanguageChoice.current.target;
         __atomic_store_n(&latestDraft, token, __ATOMIC_RELEASE);
-        dispatch_async(queue, ^{
+        dispatch_async(translationQueue(), ^{
             @autoreleasepool {
                 if (!final && token != __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE)) return;
                 NSString *result = translateText(input,code,target);

@@ -13,6 +13,7 @@ priv extern service Mac {
     fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64, review: u64) = "gc_status"
     fn show(text: [u8], second: [u8], position: u64, dual: bool, cursor: u64, seen: u64, paused: bool, delay: u64) = "gc_show"
     fn preview(position: u64, language: u64, translate: bool, play: bool) = "gc_preview"
+    fn suggest(context: [u8], resume_after: bool) = "gc_suggest"
     fn hide() = "gc_hide"
     fn start(lang: u64) = "gc_start"
     fn stop() = "gc_stop"
@@ -101,6 +102,13 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         }
     } else if e.kind == 23 && s.listening && s.visible && !s.reviewing {
         display(mut s)
+    } else if e.kind == 26 && s.listening && !s.stopping && !s.lines.is_empty() {
+        let resume_after = !s.reviewing || s.scroll_review
+        let previous = s.held.id
+        navigate(mut s, 17, false, Mac.now())
+        display(mut s)
+        if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true, s.held.source) }
+        Mac.suggest(reply_context(s), resume_after)
     } else if e.kind == 25 && s.listening && !s.stopping && s.scroll_review {
         leave_review(mut s, e.arg)
         display(mut s)

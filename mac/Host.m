@@ -6,6 +6,7 @@
 #import "Surface.h"
 #import "Phrases.h"
 #import "Notch.h"
+#import "Copilot.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -37,7 +38,16 @@ static NSData *payload;
 static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
 static NSScreen *screen;
-static EventHotKeyRef hotKey, historyKey;
+static EventHotKeyRef hotKey, historyKey, suggestKey, escapeKey;
+static ReplyButton *replyButton;
+static ReplyLine *replyLine;
+static ReplyRequest *reply;
+static NSString *suggestion, *meaning;
+static BOOL resumeAfterReply, replyPending, sampleReady;
+static NSTimeInterval replyPressed;
+static void toggleReply(void);
+static void updateReplyShortcut(void);
+static void beginReply(NSString *context, BOOL resume);
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static NSString *string(const uint8_t *b, size_t n) {
@@ -83,6 +93,7 @@ static NSView *viewport(NSTextField *field) {
 @interface LiveAction : NSObject
 @end
 @implementation LiveAction
++ (void)ask:(id)sender { toggleReply(); }
 + (void)jump:(id)sender { post(ReturnToLive,0,nil); }
 @end
 
@@ -116,6 +127,13 @@ static void preparePanel(void) {
     liveButton.toolTip = @"Return to live captions";
     [liveButton setAccessibilityLabel:liveButton.toolTip];
     [surface addSubview:liveButton];
+    replyButton = [ReplyButton buttonWithTitle:@"" target:LiveAction.class action:@selector(ask:)];
+    replyButton.bordered = NO;
+    replyButton.hidden = YES;
+    [surface addSubview:replyButton];
+    replyLine = [[ReplyLine alloc] initWithFrame:NSZeroRect];
+    replyLine.hidden = YES;
+    [surface addSubview:replyLine];
     original = label(19,NSColor.whiteColor);
     translation = label(17,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A\nA");
@@ -147,8 +165,9 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
     BOOL inside = NSPointInRect(cursor,panel.frame);
     BOOL bypass = inside && (flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagCommand);
     BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
-    if (surface.docked) panel.ignoresMouseEvents = !panel.scrollEnabled || bypass;
-    liveButton.hidden = !surface.docked || !reading || reveal;
+    if (surface.docked) panel.ignoresMouseEvents = (!panel.scrollEnabled && !surface.replyButton) || bypass;
+    liveButton.hidden = !surface.docked || !reading || reveal || resumeAfterReply;
+    replyButton.hidden = !surface.replyButton || reveal;
     BOOL hint = inside && !bypass && panel.scrollEnabled && !reading && (reviewState & CanRewind);
     if (surface.showHint != hint || surface.revealMenu != reveal) {
         if (surface.revealMenu != reveal) [panel invalidateShadow];
@@ -189,7 +208,23 @@ static void resetStreams(void) {
     [translationStream reset];
 }
 
+static void clearReply(void) {
+    if (escapeKey) { UnregisterEventHotKey(escapeKey); escapeKey = NULL; }
+    [reply cancel];
+    reply = nil;
+    suggestion = meaning = nil;
+    [replyLine clear];
+    replyPressed = 0;
+    resumeAfterReply = NO;
+}
+
 void gc_hide(void) {
+    clearReply();
+    if (sampleReady) {
+        sampleReady = NO;
+        updateReplyShortcut();
+    }
+    replyButton.hidden = YES;
     reading = NO;
     correctionDeadline = 0;
     [advance invalidate];
@@ -240,7 +275,8 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // The panel never measures its size from a draft, translation or history.
     CGFloat first = primaryHeight, second = dual ? secondaryHeight : 0;
     CGFloat insetY = 10;
-    CGFloat h = first + second + 2*insetY + (dual ? 4 : 0);
+    CGFloat extra = reply ? [replyLine show:suggestion translation:dual ? meaning : nil pending:replyPending width:inner] : 0;
+    CGFloat h = first + second + 2*insetY + (dual ? 4 : 0) + extra;
     CGFloat center = cameraInset ? NSMidX(target.frame) : NSMidX(area);
     CGFloat x = round(center - width/2);
     CGFloat y = dock ? (cameraInset ? NSMaxY(target.frame) : NSMaxY(area)) - h - inset :
@@ -257,11 +293,22 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     surface.floating = layout == 3;
     surface.menuHeight = inset;
     surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
-    surface.reviewing = reading;
+    surface.reviewing = reading && !resumeAfterReply;
     panel.movableByWindowBackground = layout == 3;
     panel.scrollEnabled = dock && hasPhrase && live;
     panel.ignoresMouseEvents = layout != 3 && !panel.scrollEnabled;
-    liveButton.frame = NSMakeRect(NSWidth(frame)-shoulder-24-64,h+floor((inset-30)/2),66,30);
+    surface.replyButton = dock && (sampleReady || (live && hasPhrase && !finishing)) && ReplyModel.current.enabled;
+    replyButton.hidden = !surface.replyButton;
+    CGFloat right = NSWidth(frame)-shoulder-24;
+    replyButton.frame = NSMakeRect(right-26,h+floor((inset-30)/2),32,30);
+    replyButton.active = reply != nil;
+    replyButton.needsDisplay = YES;
+    NSString *title = reply ? @"Dismiss reply" : @"Suggest reply";
+    replyButton.toolTip = suggestKey ? [title stringByAppendingString:@"  ⌥⌘A"] : title;
+    [replyButton setAccessibilityLabel:title];
+    liveButton.frame = NSMakeRect(right-64-(surface.replyButton ? 32 : 0),h+floor((inset-30)/2),66,30);
+    replyLine.frame = NSMakeRect(pad+24,0,inner,extra);
+    replyLine.hidden = !reply;
     surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : @"Live";
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
@@ -272,7 +319,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     surface.needsDisplay = YES;
     body.frame = NSMakeRect(pad,0,width,h);
     original.superview.frame = NSMakeRect(24,h-insetY-first,inner,first);
-    translation.superview.frame = NSMakeRect(24,insetY,inner,second);
+    translation.superview.frame = NSMakeRect(24,insetY+extra,inner,second);
     original.frame = original.superview.bounds;
     translation.frame = translation.superview.bounds;
     BOOL changed = [sourceFlow show:text width:inner rtl:rtl];
@@ -288,7 +335,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
     if (dock) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
     [timeout invalidate];
-    if (reading || starting || advance) { timeout = nil; return; }
+    if (reply || reading || starting || advance) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
 }
 
@@ -311,6 +358,9 @@ static void refreshAfter(NSTimeInterval interval) {
 
 void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
     @autoreleasepool {
+        // Changing the review cursor or jumping back to live cancels the
+        // request. A late translation for this same question is still valid.
+        if (reply && (!paused || index != displayedIndex)) clearReply();
         BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
         BOOL append = !manual && !transition;
@@ -350,10 +400,95 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
     }
 }
 
+static void redrawReply(void) {
+    if (sampleReady || (live && hasPhrase && !finishing))
+        render(original.stringValue,translation.stringValue,NO,position,NSHeight(translation.superview.frame)>0);
+}
+
+static void dismissReply(void) {
+    BOOL resume = resumeAfterReply;
+    clearReply();
+    if (resume) post(ReturnToLive,0,nil);
+    else redrawReply();
+}
+
+static void toggleReply(void) {
+    if (reply) { dismissReply(); return; }
+    if (!ReplyModel.current.enabled) return;
+    if (sampleReady) beginReply(original.stringValue,NO);
+    else if (live && !finishing && (reviewState & CanPause))
+        post(SuggestReply,0,nil);
+}
+
+static void updateReplyShortcut(void) {
+    BOOL enabled = (live || sampleReady) && !finishing && ReplyModel.current.enabled;
+    if (enabled && !suggestKey) {
+        if (RegisterEventHotKey(kVK_ANSI_A,optionKey|cmdKey,(EventHotKeyID){'Glnc',3},
+                               GetApplicationEventTarget(),0,&suggestKey) != noErr) suggestKey = NULL;
+    } else if (!enabled && suggestKey) {
+        UnregisterEventHotKey(suggestKey);
+        suggestKey = NULL;
+    }
+}
+
+void copilotSettingsChanged(void) {
+    updateReplyShortcut();
+    dismissReply();
+}
+
+void gc_suggest(BYTES(context),bool resume) {
+    @autoreleasepool {
+        if (!live || !reading || !ReplyModel.current.enabled || !contextLen || finishing || reply) {
+            if (resume && !reply) post(ReturnToLive,0,nil);
+            return;
+        }
+        beginReply(string(context,contextLen),resume);
+    }
+}
+
+static void beginReply(NSString *context, BOOL resume) {
+    resumeAfterReply = resume;
+    reply = ReplyRequest.new;
+    if (RegisterEventHotKey(kVK_Escape,0,(EventHotKeyID){'Glnc',4},
+                           GetApplicationEventTarget(),0,&escapeKey) != noErr) escapeKey = NULL;
+    LanguageChoice *choice = LanguageChoice.current;
+    NSString *source = [choice.source isEqual:@"auto"] ?
+        (rightToLeft(original.stringValue) ? @"he" : @"en") : choice.source;
+    NSString *targetCode = choice.target;
+    NSString *target = bilingual && ![speechBase(source) isEqual:targetCode] ? targetNames()[targetCode] : nil;
+    suggestion = [NSString stringWithFormat:@"Asking %@…",ReplyModel.current.provider];
+    replyPending = YES;
+    redrawReply();
+    [reply start:ReplyModel.current context:context language:speechName(source)
+        translateTo:target completion:^(NSString *answer,NSString *error) {
+            replyPending = NO;
+            NSArray *lines = [[answer componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
+                filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *line, NSDictionary *bindings) {
+                    return [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length != 0;
+                }]];
+            NSString *line = lines.firstObject;
+            if ([line isEqual:original.stringValue]) error = @"The model repeated the question. Try a different model.";
+            suggestion = error ?: line;
+            meaning = !error && target && lines.count > 1 ? lines[1] : nil;
+            redrawReply();
+            if (target && !error && !meaning.length) {
+                ReplyRequest *request = reply;
+                translateReply(suggestion,source,targetCode,^(NSString *text) {
+                    if (reply != request || !text.length) return;
+                    meaning = text;
+                    redrawReply();
+                });
+            }
+        }];
+}
+
 // Preview runs only on explicit request. Changing a setting shows the complete
 // sample immediately, and starting a session cancels every remaining step.
 void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
     @autoreleasepool {
+        clearReply();
+        sampleReady = NO;
+        updateReplyShortcut();
         resetStreams();
         NSDictionary *samples = @{
             @"en": @[@"Could we move", @"the meeting", @"to Thursday?"],
@@ -384,6 +519,8 @@ void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
         void (^show)(NSUInteger) = ^(NSUInteger step) {
             NSArray *prefix = [phrases subarrayWithRange:NSMakeRange(0, MIN(step,phrases.count))];
             NSString *second = reserve && step == count ? [translated componentsJoinedByString:@" "] : @"";
+            sampleReady = step == count;
+            if (sampleReady) updateReplyShortcut();
             render([prefix componentsJoinedByString:@" "],second,animate,layout,reserve);
         };
         show(animate ? 1 : count);
@@ -405,7 +542,18 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
-    if (key.id == 2) {
+    if (key.id == 4) {
+        if (down && reply) dismissReply();
+    } else if (key.id == 3) {
+        if (down && !replyPressed) {
+            replyPressed = NSProcessInfo.processInfo.systemUptime;
+            toggleReply();
+        } else if (!down) {
+            if (replyPressed && reply && NSProcessInfo.processInfo.systemUptime - replyPressed >= .35)
+                dismissReply();
+            replyPressed = 0;
+        }
+    } else if (key.id == 2) {
         // Tap to latch a pause. A long press is a temporary peek.
         if (down && pressed == 0) {
             pressed = reading ? -1 : NSProcessInfo.processInfo.systemUptime;
@@ -425,6 +573,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
 static GlanceDelegate *host;
 
 @implementation GlanceDelegate
+- (void)applicationWillTerminate:(NSNotification *)notification { clearReply(); }
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);
@@ -534,6 +683,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         starting = preparing;
         live = recording;
         if (changed) {
+            sampleReady = NO;
+            clearReply();
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
@@ -554,6 +705,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
         }
         finishing = stopping;
+        if (changed || stopping) updateReplyShortcut();
         bilingual = showTranslation;
         position = layout;
         language = lang;

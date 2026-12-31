@@ -80,7 +80,7 @@ static NSBezierPath *notchPath(NSRect bounds) {
     NSDictionary *lang = @{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightSemibold],
                            NSKernAttributeName:@0.55,NSForegroundColorAttributeName:[NSColor colorWithWhite:.67 alpha:1]};
     NSString *right = _showHint ? @"↑  Scroll back" : _languages;
-    [right drawAtPoint:NSMakePoint(NSWidth(rect)-margin-ceil([right sizeWithAttributes:lang].width),mid-6)
+    [right drawAtPoint:NSMakePoint(NSWidth(rect)-margin-(_replyButton ? 32 : 0)-ceil([right sizeWithAttributes:lang].width),mid-6)
              withAttributes:lang];
 }
 @end

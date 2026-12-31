@@ -1,0 +1,12 @@
+namespace glance
+
+test "suggestions end at the exact held question and include at most four previous phrases" {
+    let s = Session { lines: [
+        Line { text: "old" }, Line { text: "one" }, Line { text: "two" },
+        Line { text: "three" }, Line { text: "four" }, Line { text: "corrected" },
+        Line { text: "newer" }
+    ], cursor: 5, held: Line { text: "question?" } }
+    assert reply_context(s) == "one\ntwo\nthree\nfour\nquestion?"
+    s.cursor = 0
+    assert reply_context(s) == "question?"
+}

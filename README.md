@@ -28,7 +28,7 @@ Choosing a spoken language downloads its speech pack. Selecting a translation en
 
 Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. Translation choices depend on the input. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
 
-The first download contacts Hugging Face for the selected model files. Audio and transcript text stay on your Mac. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. To reclaim space, quit Glance and remove unneeded pack folders there. Reselecting the language downloads a missing pack again.
+The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. To reclaim space, quit Glance and remove unneeded pack folders there. Reselecting the language downloads a missing pack again.
 
 ### Reading live captions
 
@@ -47,6 +47,14 @@ New words brighten over 120 ms. Corrections stay at full contrast. Enable **Redu
 - **Notch** extends the camera housing into one black panel. While captions are on screen, hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
 - **Top** and **Bottom** put a click-through panel on the selected screen.
 - **Floating** lets you drag the panel by its background. The small handle marks the draggable placement.
+
+### Suggested replies
+
+Open **Copilot** in the menu bar, turn on **Suggest replies**, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Wait for the last words, then click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout.
+
+Glance holds the question while transcription continues. Read the suggested reply below it, with a translation when enabled. Click the arrow again, press **⌥⌘A** or press **Esc** to dismiss and catch up. You can also hold **⌥⌘A** and release to dismiss. A manual pause stays paused. Suggestions never speak, send a message or become part of your transcript.
+
+Copilot is off by default. Choose an installed local chat model in **Ollama**, or sign in to the **Codex** or **Claude Code** CLI and choose a model. Only a reply request shares the current phrase, up to four earlier phrases and your optional instructions. Cloud providers can retain this text and apply usage limits or charges. Glance never sends audio to a model. It remembers your provider and model, and discards instructions on quit. Replies can be inaccurate or visible while sharing your screen. Check them before speaking.
 
 ### Privacy and limitations
 
