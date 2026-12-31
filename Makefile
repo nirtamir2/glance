@@ -44,7 +44,7 @@ test: check all
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -Imac tests/overlay.m -framework AppKit -framework Carbon -framework QuartzCore -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -Imac tests/overlay.m -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

@@ -32,16 +32,16 @@
     [_starts removeAllObjects];
 }
 
-// Only the ink changes. AppKit keeps a single layout for wrapping, bidirectional
-// text, punctuation and accessibility. At 45% even the newest word is readable.
+// Brighten only new words at the advancing edge. Corrections, rewrapping
+// and reordered translations must never dim ink the user has already read.
 - (void)paintAt:(CFTimeInterval)now {
     NSMutableAttributedString *frame = nil;
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         for (NSUInteger i = 0; i < _ranges.count; ++i) {
-            double t = (now - _starts[i].doubleValue) / .160;
+            double t = (now - _starts[i].doubleValue) / .120;
             if (t >= 1) continue;
             if (!frame) frame = _base.mutableCopy;
-            double alpha = 1 - .55 * pow(1 - MAX(0, t), 4);
+            double alpha = 1 - .22 * pow(1 - MAX(0, t), 3);
             [frame addAttribute:NSForegroundColorAttributeName value:[_ink colorWithAlphaComponent:alpha]
                           range:_ranges[i].range];
         }
@@ -56,7 +56,7 @@
     }
 }
 
-- (void)update {
+- (void)updateAnimated:(BOOL)animated {
     if (!_field.stringValue.length || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         [self reset];
         return;
@@ -69,19 +69,22 @@
     NSCharacterSet *punctuation = [NSCharacterSet characterSetWithCharactersInString:@".,!?…:;"];
     for (NSTextCheckingResult *match in _ranges) {
         NSString *word = [text substringWithRange:match.range];
-        [words addObject:[word stringByTrimmingCharactersInSet:punctuation]];
+        [words addObject:[word.lowercaseString stringByTrimmingCharactersInSet:punctuation]];
     }
 
     // Foundation enumerates removals from the end, then insertions from the
     // beginning. Keep the original clocks of words on BOTH sides of an edit.
     CFTimeInterval now = CACurrentMediaTime();
     NSUInteger added = 0;
+    BOOL revised = NO;
     for (NSOrderedCollectionChange *change in [words differenceFromArray:_words ?: @[]]) {
         if (change.changeType == NSCollectionChangeRemove) {
+            revised = YES;
             [_starts removeObjectAtIndex:change.index];
         } else {
-            double delay = _translation ? 0 : .032 * MIN(added, 2);
-            [_starts insertObject:@(now + delay) atIndex:change.index];
+            BOOL append = animated && !revised && change.index == _starts.count;
+            double delay = _translation ? 0 : .018 * MIN(added, 2);
+            [_starts insertObject:@(append ? now + delay : 0) atIndex:change.index];
             added++;
         }
     }

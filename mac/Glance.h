@@ -5,7 +5,8 @@
 typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
-    AudioReady, LookBack, ReturnToLive
+    AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
+    ReviewExpired
 };
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
@@ -21,8 +22,11 @@ int smokeTest(NSString *path, NSUInteger language);
 - (void)finish;
 @end
 
+typedef NS_OPTIONS(NSUInteger, ReviewState) {
+    CanPause = 1, Paused = 2, CanRewind = 4, CanAdvance = 8, ScrollReview = 16
+};
 void prepareControls(void);
 void confirmCopy(void);
 void showControls(NSButton *anchor);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
-                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count);
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review);

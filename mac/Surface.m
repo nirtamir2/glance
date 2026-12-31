@@ -50,14 +50,25 @@ static NSBezierPath *notchPath(NSRect bounds) {
     if (_revealMenu) rect.size.height -= _menuHeight;
     [NSColor.blackColor setFill];
     [notchPath(rect) fill];
-    // Keep every mark outside the camera. The strip disappears on displays
-    // without a cutout and when the pointer returns to the menu bar.
+    // Keep all controls outside the camera housing.
     CGFloat margin = shoulder + 24;
     CGFloat room = (NSWidth(rect)-_cameraWidth)/2 - margin;
     if (_revealMenu || _menuHeight < 22 || room < 108 || !_mode.length) return;
-    CGFloat mid = round(NSHeight(rect) - _menuHeight/2) - 2;
+    CGFloat mid = round(NSHeight(rect) - _menuHeight/2);
     NSColor *accent = [NSColor colorWithSRGBRed:.74 green:.71 blue:1 alpha:1];
     [accent setFill];
+    if (_reviewing) {
+        for (NSInteger i=0; i<2; i++)
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(margin+6*i,mid-5,3,10)
+                                             xRadius:1 yRadius:1] fill];
+        unsigned long long sec = _secondsBehind;
+        NSString *offset = sec < 60 ? [NSString stringWithFormat:@"−%llus",sec] :
+                                      [NSString stringWithFormat:@"−%llu:%02llu",sec/60,sec%60];
+        [offset drawAtPoint:NSMakePoint(margin+17,mid-7) withAttributes:@{
+            NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName:accent}];
+        return;
+    }
     int bars[] = {4,9,15,10,5};
     for (NSInteger i=0; i<5; i++) {
         NSRect b = NSMakeRect(margin+4*i,mid-bars[i]*.5,2,bars[i]);
@@ -68,7 +79,8 @@ static NSBezierPath *notchPath(NSRect bounds) {
     [_mode drawAtPoint:NSMakePoint(margin+26,mid-7) withAttributes:info];
     NSDictionary *lang = @{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightSemibold],
                            NSKernAttributeName:@0.55,NSForegroundColorAttributeName:[NSColor colorWithWhite:.67 alpha:1]};
-    [_languages drawAtPoint:NSMakePoint(NSWidth(rect)-margin-ceil([_languages sizeWithAttributes:lang].width),mid-6)
+    NSString *right = _showHint ? @"↑  Scroll back" : _languages;
+    [right drawAtPoint:NSMakePoint(NSWidth(rect)-margin-ceil([right sizeWithAttributes:lang].width),mid-6)
              withAttributes:lang];
 }
 @end

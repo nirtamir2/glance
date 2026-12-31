@@ -1,4 +1,6 @@
 #import "Glance.h"
+#import "CaptionWords.h"
+#import "Phrases.h"
 #import "tinyasr.h"
 #import "tinylid.h"
 
@@ -9,8 +11,26 @@ NSString *resource(NSString *relative) {
 }
 
 NSString *translateText(NSString *text) {
-    const char *result = gl_hebrew(resource(@"opus").fileSystemRepresentation,text.UTF8String);
-    return result ? [NSString stringWithUTF8String:result] : nil;
+    // Fast speech can commit several sentences together. OPUS sometimes ends
+    // after the first one. Translate each sentence, keeping one caption ID.
+    CFStringTokenizerRef sentences = CFStringTokenizerCreate(NULL,(__bridge CFStringRef)text,
+        CFRangeMake(0,text.length),kCFStringTokenizerUnitSentence,
+        (__bridge CFLocaleRef)[NSLocale localeWithLocaleIdentifier:@"en"]);
+    NSMutableArray *parts = NSMutableArray.array;
+    while (CFStringTokenizerAdvanceToNextToken(sentences) != kCFStringTokenizerTokenNone) {
+        CFRange r = CFStringTokenizerGetCurrentTokenRange(sentences);
+        NSString *sentence = [[text substringWithRange:NSMakeRange(r.location,r.length)]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!sentence.length) continue;
+        const char *result = gl_hebrew(resource(@"opus").fileSystemRepresentation,sentence.UTF8String);
+        if (!result || !*result) {
+            CFRelease(sentences);
+            return nil;
+        }
+        [parts addObject:[NSString stringWithUTF8String:result]];
+    }
+    CFRelease(sentences);
+    return [parts componentsJoinedByString:@" "];
 }
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
@@ -40,6 +60,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
     tinyasr_session *stream;
     TinylidModel *identifier;
     NSUInteger source, quiet;
+    double committedThrough;
     NSMutableData *pending;
     void (^emit)(BOOL, NSUInteger, NSString *);
 }
@@ -70,6 +91,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
 - (BOOL)begin:(NSUInteger)lang {
     char error[512] = {};
     source = lang;
+    committedThrough = 0; // TinyASR timestamps restart with each new stream.
     stream = tinyasr_session_new(models[lang], lang ? "he" : "en", NULL,4,0,error,sizeof(error));
     return stream != NULL;
 }
@@ -81,12 +103,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final) {
     for (NSDictionary *event in events) {
         BOOL final = [event[@"type"] isEqual:@"commit"];
         if (!final && ![event[@"type"] isEqual:@"partial"]) continue;
-        NSArray *words = final ? event[@"words"] : [event[@"open"] arrayByAddingObjectsFromArray:event[@"tail"] ?: @[]];
-        NSMutableString *line = NSMutableString.string;
-        for (NSDictionary *w in words) {
-            if (line.length && ![w[@"join"] boolValue]) [line appendString:@" "];
-            [line appendString:w[@"text"]];
-        }
+        NSString *line = captionWords(event,final,&committedThrough);
         if (line.length) emit(final, source, [line copy]);
     }
 }
@@ -150,9 +167,10 @@ int smokeTest(NSString *path, NSUInteger language) {
     Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
         if (!done) { partial = YES; return; }
         final = YES;
-        printf("%s\t%s\n",lang ? "he" : "en",text.UTF8String);
-        if (!lang) {
-            NSString *result = translateText(text);
+        for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
+            printf("%s\t%s\n",lang ? "he" : "en",phrase.UTF8String);
+            if (lang) continue;
+            NSString *result = translateText(phrase);
             if (![result length]) failed = YES;
             else printf("translation\t%s\n",result.UTF8String);
         }

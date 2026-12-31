@@ -15,18 +15,22 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The ap
 2. Open Glance and click the captions bubble in the menu bar. Choose **Preview** to watch a sample sentence stream into your chosen layout without starting audio capture.
 3. Choose **English**, **Hebrew**, or **Auto · EN + HE**. The Hebrew translation switch applies to English speech. You can change the spoken language while stopped.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
-5. **Missed a word?** Hold **⌥⌘B** or press and hold **Look Back** in the menu bar to see the last three completed captions. Listening continues. Release to return to live captions. The shortcut is registered only while listening.
+5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
 6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
 
 If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
 ### Reading live captions
 
-New words appear immediately and brighten over 160 ms. When the recognizer revises a word, only the correction brightens. Hebrew translations appear together, aligned to the right. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
+The panel shows one phrase and its translation at a time, with space for two lines per language. Glance uses punctuation, speech pauses and word boundaries to split long sentences. When another phrase is waiting, you get 1.5 to 3.5 seconds to read the current phrase, depending on its length. A translation gets its reading time when it appears on screen. If a phrase waits more than five seconds, Glance shortens its reading time gradually, down to a minimum of 1.5 seconds. Phrases stay in order. During sustained fast speech you may fall behind.
+
+Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After three seconds outside the notch, Glance returns to the latest words if speech continued, or hides the panel until someone speaks again. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
+
+New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
 
 ### Placement
 
-- **Notch** extends the camera housing into one black panel. Move the pointer to the menu bar to reveal the items behind it. The captions stay in place and clicks pass through. On a display without a camera cutout the panel sits below the menu bar.
+- **Notch** extends the camera housing into one black panel. While captions are on screen, hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
 - **Top** and **Bottom** put a click-through panel on the selected screen.
 - **Floating** lets you drag the panel by its background. The small handle marks the draggable placement.
 

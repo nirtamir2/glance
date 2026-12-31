@@ -36,12 +36,13 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 - (void)drawRect:(NSRect)dirty {
     BOOL primary = self.tag == Toggle;
     BOOL history = self.tag == LookBack;
+    BOOL nav = self.tag == PreviousCaption || self.tag == NextCaption;
     BOOL row = primary || history;
     BOOL hot = self.enabled && (_hovered || self.highlighted);
     NSColor *ink = rgb(!self.enabled ? 0x8c8d9a : primary ? 0x151426 :
         _danger ? 0xffaaa8 : history || self.tag == Preview ? 0xc4bfff : 0xe0e0e8);
     NSColor *fill = primary ? rgb(_active ? 0xffb3aa : 0xb9b3ff) :
-        history ? rgb(0x25252e) : _danger ? rgb(0x3c272b) : NSColor.clearColor;
+        (history || nav) ? rgb(0x25252e) : _danger ? rgb(0x3c272b) : NSColor.clearColor;
     NSBezierPath *base = roundBox(self.bounds,primary ? 10 : 7);
     [fill setFill];
     [base fill];
@@ -119,37 +120,10 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 }
 @end
 
-// Do not enter NSButton's tracking loop during a hold. Keep processing speech.
-@interface HistoryButton : MenuAction
-@property(nonatomic) BOOL held;
-@end
-
-@implementation HistoryButton
-- (void)setHeld:(BOOL)held {
-    if (held == _held || (held && !self.enabled)) return;
-    _held = held;
-    [self highlight:held];
-    self.title = held ? @"Release to return" : @"Hold to Look Back";
-    post(held ? LookBack : ReturnToLive,0,nil);
-}
-- (void)mouseDown:(NSEvent *)event { self.held = YES; }
-- (void)mouseUp:(NSEvent *)event { self.held = NO; }
-- (void)keyDown:(NSEvent *)event {
-    if ([event.charactersIgnoringModifiers isEqual:@" "]) self.held = YES;
-    else [super keyDown:event];
-}
-- (void)keyUp:(NSEvent *)event {
-    if ([event.charactersIgnoringModifiers isEqual:@" "]) self.held = NO;
-    else [super keyUp:event];
-}
-- (BOOL)resignFirstResponder { self.held = NO; return [super resignFirstResponder]; }
-- (BOOL)accessibilityPerformPress { self.held = !self.held; return self.enabled; }
-@end
-
 static NSPopover *popover;
 @interface Controls : NSViewController
 @property MenuAction *start, *sample, *clipButton, *save, *clear;
-@property HistoryButton *history;
+@property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages;
@@ -167,7 +141,7 @@ static NSPopover *popover;
     return t;
 }
 - (MenuAction *)button:(NSString *)text symbol:(NSString *)symbol frame:(NSRect)frame action:(Action)action {
-    MenuAction *b = action == LookBack ? [HistoryButton new] : [MenuAction new];
+    MenuAction *b = [MenuAction new];
     b.target = self;
     b.action = @selector(act:);
     b.title = text;
@@ -207,6 +181,7 @@ static NSPopover *popover;
         LayoutChoice *b = [LayoutChoice new];
         b.location = order[i];
         b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
+        if (b.location == 0) b.toolTip = @"Scroll up on the notch to read back. Hold Option to reach the menu bar.";
         b.tag = Position;
         b.target = self;
         b.action = @selector(act:);
@@ -234,8 +209,13 @@ static NSPopover *popover;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Translate to Hebrew"];
     [self.view addSubview:_translate];
-    _history = (HistoryButton *)[self button:@"Hold to Look Back" symbol:@"clock.arrow.circlepath"
-                                       frame:NSMakeRect(18,96,318,35) action:LookBack];
+    _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
+    _previous.toolTip = @"Previous phrase";
+    [_previous setAccessibilityLabel:_previous.toolTip];
+    _history = [self button:@"Pause reading" symbol:@"pause.fill" frame:NSMakeRect(59,96,236,35) action:LookBack];
+    _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,96,36,35) action:NextCaption];
+    _next.toolTip = @"Next phrase";
+    [_next setAccessibilityLabel:_next.toolTip];
     [self divider:79];
     _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
@@ -251,13 +231,12 @@ static NSPopover *popover;
 }
 - (void)viewDidDisappear {
     [super viewDidDisappear];
-    _history.held = NO;
     [self cancelClear];
 }
 - (void)act:(NSControl *)control {
     NSUInteger kind = control.tag;
     if (kind == Quit) { gc_stop(); [NSApp terminate:nil]; return; }
-    if (kind == LookBack) { _history.held = !_history.held; return; }
+    if (kind == LookBack && _history.active) kind = ReturnToLive;
     if (kind == Clear && !_clearTimer) {
         _clear.danger = YES;
         _clear.title = @"Clear?";
@@ -302,7 +281,7 @@ void showControls(NSButton *anchor) {
 }
 
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
-                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count) {
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review) {
     NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop captions" : @"Start captions";
     controls.start.symbol = live || starting ? @"stop.fill" : @"waveform";
     controls.start.active = live || starting;
@@ -314,10 +293,15 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
         @"Listening to system audio" : @"System audio · On device";
     controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
     controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
-    controls.history.enabled = live && !finishing && count > 0;
-    if (!controls.history.enabled) controls.history.held = NO;
-    controls.history.toolTip = controls.history.enabled ? @"Hold to read the last three completed captions." :
-        @"Look Back becomes available after the first completed caption.";
+    controls.history.enabled = (review & CanPause) != 0;
+    controls.history.active = (review & Paused) != 0;
+    controls.previous.enabled = (review & CanRewind) != 0;
+    controls.next.enabled = (review & CanAdvance) != 0;
+    controls.history.title = controls.history.active ? @"Back to live" : @"Pause reading";
+    controls.history.symbol = controls.history.active ? @"forward.end.fill" : @"pause.fill";
+    controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
+        @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
+    controls.history.needsDisplay = YES;
     controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) {
         b.state = b.location == pos;

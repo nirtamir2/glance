@@ -1,0 +1,203 @@
+namespace glance
+
+test "each clause has its own translation and visible start" {
+    let s = Session { listening: true }
+    let jobs = ingest(mut s, "We planned to launch on Monday,\nbut we need more time.", 0, true, false, 1000)
+    assert jobs.len() == 2 && jobs[0].complete && jobs[1].complete
+    assert jobs[0].text == "We planned to launch on Monday,"
+    assert jobs[1].text == "but we need more time."
+    assert translated(mut s, jobs[1].id, "אבל דרוש לנו עוד זמן.", 1150) == 2
+    assert translated(mut s, jobs[0].id, "תכננו להשיק ביום שני,", 1350) == 1
+    assert pace(mut s, 1800) > 0 && s.cursor == 0
+    assert s.lines[s.cursor].text.starts_with("We planned")
+    assert pace(mut s, 3059) == 1 && s.cursor == 0
+    assert pace(mut s, 3060) == 0 && s.cursor == 1
+    navigate(mut s, 21, true, 3061)
+    assert s.held.text == jobs[0].text && s.held.hebrew == "תכננו להשיק ביום שני,"
+    assert review_state(s) == 27
+}
+
+test "committing a prefix never discards or duplicates the next draft" {
+    let s = Session {}
+    let jobs = ingest(mut s, "One.\nWe need to bring", 0, false, false, 1000)
+    assert jobs.len() == 1 && jobs[0].complete
+    assert translated(mut s, jobs[0].id, "אחת.", 1100) == 1
+    assert s.committed == 0
+    assert pace(mut s, 2600) == 0 && s.cursor == 1
+    assert ingest(mut s, "One.", 0, true, true, 2650).is_empty()
+    assert s.lines.len() == 2 && s.cursor == 1 && s.lines[1].seen == 1000
+    assert feed(mut s, "We need to bring the tickets", 0, false, 2700) == "We need to bring"
+    assert transcript(s) == "One.\nאחת.\n"
+    assert feed(mut s, "We need to bring the tickets.", 0, true, 2800) == "We need to bring the tickets."
+    assert s.committed == 2 && s.lines.len() == 2
+}
+
+test "a commit reuses an in-flight clause and lets its translation land before leaving" {
+    let s = Session {}
+    feed(mut s, "We have time", 0, false, 1000)
+    let jobs = ingest(mut s, "We have time.\nLet's wait.", 0, false, false, 3000)
+    assert jobs.len() == 1 && jobs[0].complete
+    assert ingest(mut s, "We have time.", 0, true, true, 3050).is_empty()
+    assert pace(mut s, 3050) == 1450 && s.cursor == 0
+    assert translated(mut s, jobs[0].id, "יש לנו זמן.", 3100) == 1
+    assert pace(mut s, 3450) == 1150
+    assert pace(mut s, 4600) == 0 && s.cursor == 1
+    assert transcript(s) == "We have time.\nיש לנו זמן.\n"
+}
+
+test "a retracted clause cannot pull old words or translations into a revision" {
+    let s = Session {}
+    let jobs = ingest(mut s, "Five boxes.\nAnd one", 0, false, false, 1000)
+    assert pace(mut s, 2500) == 0 && s.cursor == 1
+    assert feed(mut s, "Five boxes.", 0, false, 2550).is_empty()
+    assert s.cursor == 1 && s.lines[1].text == "And one"
+    assert feed(mut s, "Fifty boxes", 0, false, 2600).is_empty()
+    assert s.cursor == 0 && s.lines.len() == 1
+    assert translated(mut s, jobs[0].id, "חמש", 2750) == 0
+    assert transcript(s).is_empty() && s.lines[0].hebrew.is_empty()
+}
+
+test "wheel steps hold the pair while the transcript advances and follow at live" {
+    let s = Session { listening: true }
+    ingest(mut s, "First.\nSecond.\nThird.", 0, true, false, 1000)
+    resume(mut s, 1500)
+    navigate(mut s, 21, true, 1600)
+    assert s.held.text == "Second." && review_state(s) == 31
+    feed(mut s, "Fourth.", 0, true, 1900)
+    assert pace(mut s, 6000) == 0 && s.held.text == "Second."
+    assert translated(mut s, s.lines[1].id, "שני.", 6050) == 2
+    assert s.held.hebrew == "שני."
+    navigate(mut s, 21, true, 6100)
+    navigate(mut s, 21, true, 6200)
+    assert s.cursor == 0 && s.held.text == "First."
+    navigate(mut s, 22, true, 6300)
+    navigate(mut s, 22, true, 6400)
+    assert s.held.text == "Third." && s.reviewing
+    navigate(mut s, 22, true, 6500)
+    assert !s.reviewing && s.cursor == 3 && review_state(s) == 5
+    assert transcript(s) == "First.\n\nSecond.\nשני.\n\nThird.\n\nFourth.\n"
+}
+
+test "Look Back freezes a draft including its own translation through corrections" {
+    let s = Session { listening: true }
+    feed(mut s, "Book for five", 0, false, 1000)
+    navigate(mut s, 17, false, 1200)
+    let frozen = s.held.id
+    assert frozen != 0 && review_state(s) == 3
+    feed(mut s, "Book for fifty.", 0, true, 1500)
+    translated(mut s, frozen, "להזמין לחמישה", 1800)
+    assert s.held.text == "Book for five" && s.held.hebrew == "להזמין לחמישה"
+    assert s.lines[0].hebrew.is_empty()
+    assert transcript(s) == "Book for fifty.\n"
+    navigate(mut s, 18, false, 2000)
+    assert !s.reviewing && s.visible && s.held.text.is_empty()
+}
+
+test "menu stepping through uncommitted phrases stays paused until Live" {
+    let s = Session { listening: true }
+    ingest(mut s, "Wait.\nNow go.", 0, false, false, 1000)
+    navigate(mut s, 17, false, 1001)
+    navigate(mut s, 22, false, 1002)
+    assert s.reviewing && s.held.text == "Now go." && review_state(s) == 7
+    assert transcript(s).is_empty()
+    feed(mut s, "Wait for us.", 0, true, 1800)
+    assert s.held.text == "Now go."
+    navigate(mut s, 18, false, 1820)
+    assert s.cursor == 0 && !s.reviewing
+}
+
+test "a late translation and the next queued translation both get full reading time" {
+    let s = Session {}
+    feed(mut s, "Hello.", 0, true, 1000)
+    feed(mut s, "Next.", 0, true, 1950)
+    assert pace(mut s, 1950) == 550
+    translated(mut s, s.lines[1].id, "הבא.", 1960)
+    translated(mut s, s.lines[0].id, "שלום.", 2490)
+    ingest(mut s, "Three.\nFour.\nFive.\nSix.", 0, true, false, 2600)
+    translated(mut s, s.lines[0].id, "שלום.", 3100)
+    assert pace(mut s, 3989) == 1 && s.cursor == 0
+    assert pace(mut s, 3990) == 1500 && s.cursor == 1
+    assert pace(mut s, 5489) == 1 && s.cursor == 1
+    assert pace(mut s, 5490) == 1500 && s.cursor == 2
+    assert pace(mut s, 15000) == 1500 && s.cursor == 3
+    assert pace(mut s, 15001) == 1499 && s.cursor == 3
+}
+
+test "catch up gradually after five seconds without skipping or flashing" {
+    let s = Session { translate: false }
+    let long = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen."
+    for i in 0..5 { feed(mut s, long, 0, true, 1000 + i) }
+    assert pace(mut s, 1000) == 3500
+    assert pace(mut s, 4500) == 3500 && s.cursor == 1
+    assert pace(mut s, 8000) == 2501 && s.cursor == 2
+    assert pace(mut s, 10501) == 1500 && s.cursor == 3
+    assert pace(mut s, 12001) == 0 && s.cursor == 4
+}
+
+test "a long Hebrew translation starts its own reading clock" {
+    let s = Session {}
+    let jobs = ingest(mut s, "Go.\nWait.", 0, true, false, 1000)
+    translated(mut s, jobs[0].id, "אפשר כבר לצאת לדרך ולפגוש את כולם בתחנה.", 2100)
+    assert pace(mut s, 2100) == 2130 && s.cursor == 0
+    assert pace(mut s, 4230) == 0 && s.cursor == 1
+}
+
+test "leaving scroll review follows speech received while away" {
+    let s = Session { listening: true }
+    ingest(mut s, "First.\nSecond.", 0, true, false, 1000)
+    resume(mut s, 2000)
+    navigate(mut s, 21, true, 2100)
+    feed(mut s, "New words", 0, false, 5100)
+    assert s.held.text == "First."
+    leave_review(mut s, 2200, 5200)
+    assert s.visible && !s.reviewing && !s.scroll_review && s.cursor == 2
+    assert s.entered == 5200 && s.lines[s.cursor].text == "New words"
+}
+
+test "after silence leave scroll review without replaying the last phrase" {
+    let s = Session { listening: true }
+    ingest(mut s, "First.\nSecond.", 0, false, false, 1000)
+    resume(mut s, 2000)
+    navigate(mut s, 21, true, 2100)
+    feed(mut s, "First.\nSecond.", 0, false, 4100)
+    translated(mut s, s.lines[0].id, "ראשון.", 5150)
+    leave_review(mut s, 2200, 5200)
+    assert !s.visible && !s.reviewing && s.listening
+    feed(mut s, "First.\nSecond.", 0, true, 5500)
+    assert !s.visible && s.committed == 2
+    feed(mut s, "New words", 0, false, 5700)
+    assert s.visible && s.cursor == 2 && s.entered == 5700
+}
+
+test "explicit pause and menu navigation ignore a stale pointer timeout" {
+    let s = Session { listening: true }
+    ingest(mut s, "First.\nSecond.\nThird.", 0, true, false, 1000)
+    resume(mut s, 2000)
+    navigate(mut s, 17, false, 2100)
+    navigate(mut s, 21, true, 2200)
+    leave_review(mut s, 2250, 5250)
+    assert s.reviewing && s.held.text == "Second." && !s.scroll_review
+    navigate(mut s, 18, false, 5300)
+    navigate(mut s, 21, true, 5500)
+    navigate(mut s, 21, false, 6000)
+    leave_review(mut s, 5600, 8600)
+    assert s.reviewing && s.held.text == "First." && !s.scroll_review
+    reset(mut s)
+    assert !s.scroll_review && s.last_speech == 0
+}
+
+test "silence skips the old line but preserves it for history" {
+    let s = Session { listening: true }
+    feed(mut s, "Old sentence.", 0, true, 1000)
+    s.visible = false
+    assert review_state(s) == 5
+    navigate(mut s, 21, false, 8000)
+    assert s.held.text == "Old sentence."
+    navigate(mut s, 18, false, 8500)
+    assert s.visible
+    s.visible = false
+    feed(mut s, "משפט חדש", 1, false, 18000)
+    assert s.cursor == 1 && s.lines[1].hebrew.is_empty()
+    translated(mut s, s.lines[0].id, "משפט ישן.", 18200)
+    assert s.lines[1].hebrew.is_empty() && s.lines[1].text == "משפט חדש"
+}

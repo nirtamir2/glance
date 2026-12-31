@@ -6,6 +6,12 @@ say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/en.wav "I 
 "$app" --smoke build/en.wav 0 | tee build/en.txt
 grep -q '15' build/en.txt
 grep -q 'אמרתי' build/en.txt
+# At this speed the recognizer can commit both final sentences in one event.
+say -v Samantha -r 290 --file-format=WAVE --data-format=LEI16@16000 -o build/fast.wav \
+  "Please write down the address before you leave because the meeting has moved to the office near the train station. We need to bring the tickets and make sure everyone arrives by seven. If you have any questions just call me on the way and I will meet you outside. Thank you for your help."
+"$app" --smoke build/fast.wav 0 | tee build/fast.txt
+grep -qi '^en.*thank you' build/fast.txt
+grep -q '^translation.*תודה' build/fast.txt
 if say -v '?' | grep '^Carmit ' >/dev/null; then
   say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/he.wav "אנחנו יכולים לשלוח את זה ביום שישי, אם הלקוח יאשר."
   "$app" --smoke build/he.wav 1 | tee build/he.txt
