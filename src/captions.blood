@@ -12,7 +12,8 @@ priv struct Line {
     shown: str = ""
     last_request: u64 = 0
     guaranteed: bool = false
-    translated_at: u64 = 0
+    stable: bool = false
+    reveal_at: u64 = 0
 }
 
 priv struct Request {
@@ -27,8 +28,6 @@ priv struct Session {
     committed: u64 = 0
     serial: u64 = 0
     cursor: u64 = 0
-    paired: bool = false
-    entered: u64 = 0
     last_speech: u64 = 0
     held: Line = Line {}
     listening: bool = false
@@ -50,6 +49,7 @@ priv fn still_matches(text: str, prefix: str) -> bool {
 }
 
 priv fn repeated_prefix(previous: str, draft: str) -> str {
+    if previous == draft { return draft.clone() }
     let old = previous.split(" ")
     let shared: Vec<str> = []
     for word in draft.split(" ") {
@@ -70,7 +70,7 @@ priv fn request_line(mut s: Session, i: u64, text: str, complete: bool, now: u64
 }
 
 // Phrases arrive together so a single recognizer change is applied atomically.
-// Keep translation clocks and IDs for unchanged clauses, including punctuation
+// Keep timestamps and translation IDs for unchanged clauses, including punctuation
 // already committed by the decoder while the next clause was on screen.
 priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more: bool, now: u64) -> Vec<Request> {
     let jobs: Vec<Request> = []
@@ -89,15 +89,20 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         if !still_matches(part, s.lines[i].shown) {
             s.lines[i].translation = ""
             s.lines[i].shown = ""
-            s.lines[i].translated_at = 0
         }
         if !still_matches(part, s.lines[i].requested) {
             s.lines[i].id = 0
             s.lines[i].requested = ""
         }
+        // The last word changes most often. Keep the rest streaming, then
+        // release it on confirmation or after one quiet decoder interval.
+        let changing = candidate != part && part.contains(" ")
+        s.lines[i].reveal_at = if changing { now + 380 } else { 0 }
         s.lines[i].text = part.clone()
+        s.lines[i].stable = !candidate.is_empty()
         if !s.translate || language == s.target || candidate.is_empty() { continue }
-        let next = candidate != s.lines[i].requested && now >= s.lines[i].last_request + 650
+        let next = candidate != s.lines[i].requested &&
+            (s.lines[i].last_request == 0 || now >= s.lines[i].last_request + 300)
         // The worker may cancel drafts, but a full clause already in flight
         // survives a commit. Keep its token so the first result can be used.
         let pending = s.lines[i].guaranteed && s.lines[i].requested == part
@@ -120,11 +125,8 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         if !s.visible {
             if first_change == end { return jobs }
             s.cursor = first_change
-            s.paired = false
-            s.entered = now
         } else if s.cursor >= s.lines.len() {
             s.cursor = s.lines.len() - 1
-            s.entered = now
             if first_change == end {
                 s.visible = false
                 return jobs
@@ -135,7 +137,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     jobs
 }
 
-priv fn translated(mut s: Session, id: u64, result: str, now: u64) -> u64 {
+priv fn translated(mut s: Session, id: u64, result: str) -> u64 {
     if id == 0 { return 0 }
     if s.reviewing && s.held.id == id {
         s.held.translation = result.clone()
@@ -145,7 +147,6 @@ priv fn translated(mut s: Session, id: u64, result: str, now: u64) -> u64 {
     while i > 0 {
         i -= 1
         if s.lines[i].id == id {
-            if s.lines[i].translation != result { s.lines[i].translated_at = now }
             s.lines[i].translation = result.clone()
             s.lines[i].shown = s.lines[i].requested.clone()
             if s.reviewing && i == s.cursor && s.held.text == s.lines[i].text && s.held.translation.is_empty() {
@@ -174,8 +175,6 @@ priv fn reset(mut s: Session) {
     s.lines = []
     s.committed = 0
     s.cursor = 0
-    s.paired = false
-    s.entered = 0
     s.last_speech = 0
     s.held = Line {}
     s.visible = false
@@ -191,106 +190,64 @@ priv fn ready(mut s: Session) {
     s.listening = true
 }
 
-// Only combine unseen, committed phrases when advancing. A late result
-// must never add a second phrase to a page that is already on screen.
-priv fn compact(a: str, b: str) -> bool {
-    a.len() + b.len() < 88 && a.split(" ").len() + b.split(" ").len() <= 12
+priv fn live_text(row: Line, now: u64) -> str {
+    if row.reveal_at <= now { return row.text.clone() }
+    let words = row.text.split(" ")
+    let _ = words.pop() ?? ""
+    std.text.join(words, " ")
 }
 
-priv fn can_pair(s: Session) -> bool {
-    if s.cursor + 1 >= s.committed { return false }
-    let a = s.lines[s.cursor]
-    let b = s.lines[s.cursor + 1]
-    if s.entered < a.seen + 2000 || a.source != b.source || !compact(a.text, b.text) { return false }
-    if a.source == s.target { return true }
-    a.shown == a.text && b.shown == b.text && !a.translation.is_empty() &&
-        !b.translation.is_empty() && compact(a.translation, b.translation)
-}
-
-priv fn next_index(s: Session) -> u64 {
-    if s.paired { return s.cursor + 2 }
-    s.cursor + 1
-}
-
-priv fn current_line(s: Session) -> Line {
-    let a = s.lines[s.cursor]
-    if !s.paired { return a.clone() }
-    let b = s.lines[s.cursor + 1]
-    let text = std.text.join([a.text.clone(), b.text.clone()], " ")
-    let translation = if a.translation.is_empty() { "" } else {
-        std.text.join([a.translation.clone(), b.translation.clone()], " ")
-    }
-    Line { text, translation, source: a.source, seen: a.seen }
-}
-
-// A translation waiting in the queue has had zero time on screen. A late
-// translation starts its clock when it appears alongside the source.
-priv fn reading_deadline(s: Session) -> u64 {
-    let row = current_line(s)
-    let words = row.text.split(" ").len()
-    let start = s.entered
-    if s.translate && !row.translation.is_empty() {
-        words = std.num.max(words, row.translation.split(" ").len())
-        start = std.num.max(start, row.translated_at)
-    }
-    let duration = std.num.clamp(450 + words * 210, 1500, 3500)
-    let deadline = start + duration
-    // Give an isolated pair its full reading time. Once speech continues
-    // or we're draining a batch, aim to show the oldest waiting phrase
-    // within two seconds of recognition, even if this one started on time.
-    let next = next_index(s)
-    let waiting = s.lines[next].seen
-    let backlog = next + 1 < s.lines.len() || s.entered >= waiting + 2000
-    if backlog || s.last_speech > waiting {
-        let minimum = if s.paired { std.num.max(1500, words * 170) } else { 1500 }
-        deadline = std.num.min(deadline, std.num.max(start + minimum, waiting + 2000))
-    }
-    if s.translate && row.guaranteed && row.requested == row.text && row.shown != row.text {
-        deadline = std.num.max(deadline, row.last_request + 1500)
-    }
-    deadline
-}
-
+// The oldest waiting phrase bounds lag. Later speech and translations
+// cannot restart the deadline. Only the last clause can still be a draft.
 priv fn pace(mut s: Session, now: u64) -> u64 {
-    if !s.visible || s.reviewing || next_index(s) >= s.lines.len() { return 0 }
-    let deadline = reading_deadline(s)
-    if deadline > now { return deadline - now }
-    s.cursor = next_index(s)
-    s.entered = now
-    s.paired = can_pair(s)
-    if next_index(s) >= s.lines.len() { return 0 }
-    reading_deadline(s) - now
+    if !s.visible || s.reviewing || s.lines.is_empty() { return 0 }
+    let last = s.lines.len() - 1
+    if s.cursor < last {
+        let deadline = s.lines[s.cursor + 1].seen + 1000
+        let next = if s.lines[last].stable { last } else { last - 1 }
+        if now >= deadline {
+            s.cursor = last
+        } else {
+            let row = s.lines[next]
+            let waiting = s.translate && row.source != s.target && row.translation.is_empty()
+            if next == s.cursor || waiting { return deadline - now }
+            s.cursor = next
+        }
+        if s.cursor < last { return s.lines[last].seen + 1000 - now }
+    }
+    let reveal = s.lines[last].reveal_at
+    if reveal > now { return reveal - now }
+    0
 }
 
-priv fn hold(mut s: Session, index: u64) {
-    if index != s.cursor || !s.visible { s.paired = false }
+priv fn hold(mut s: Session, index: u64, now: u64) {
+    let freeze = !s.reviewing && index == s.cursor && s.visible
     s.cursor = index
     s.reviewing = true
-    let row = current_line(s)
-    s.held = Line { text: row.text.clone(), translation: row.translation.clone(), seen: row.seen, source: row.source }
-    if s.translate && row.source != s.target && index >= s.committed && row.shown != row.text {
+    let row = s.lines[index]
+    let text = if freeze { live_text(row, now) } else { row.text.clone() }
+    s.held = Line { text, translation: row.translation.clone(), seen: row.seen, source: row.source }
+    if s.translate && row.source != s.target && index >= s.committed && row.shown != s.held.text {
         s.serial += 1
         s.held.id = s.serial
     }
 }
 
-priv fn resume(mut s: Session, now: u64) {
+priv fn resume(mut s: Session) {
     s.reviewing = false
-    s.paired = false
     s.scroll_review = false
     s.held = Line {}
     if !s.lines.is_empty() {
         s.cursor = s.lines.len() - 1
         s.visible = true
     }
-    s.entered = now
 }
 
 // Only actual recognition changes count as speech. A late translation or
 // repeated draft must not bring back stale captions after the pointer leaves.
-priv fn leave_review(mut s: Session, left_at: u64, now: u64) {
+priv fn leave_review(mut s: Session, left_at: u64) {
     if !s.reviewing || !s.scroll_review || s.position != 0 { return }
-    resume(mut s, now)
+    resume(mut s)
     s.visible = s.last_speech > left_at
 }
 
@@ -302,15 +259,15 @@ priv fn navigate(mut s: Session, action: u64, wheel: bool, now: u64) {
     // Scrolling during an explicit pause must not turn it into a timed peek.
     if !wheel { s.scroll_review = false }
     if wheel && !s.reviewing && action == 21 && s.cursor > 0 { s.scroll_review = true }
-    if action == 18 { resume(mut s, now) }
-    else if action == 17 && !s.reviewing { hold(mut s, std.num.min(s.cursor, last)) }
+    if action == 18 { resume(mut s) }
+    else if action == 17 && !s.reviewing { hold(mut s, std.num.min(s.cursor, last), now) }
     else if action == 21 {
-        if !s.visible && !s.reviewing { hold(mut s, last) }
-        else if s.cursor > 0 { hold(mut s, std.num.min(s.cursor - 1, last)) }
+        if !s.visible && !s.reviewing { hold(mut s, last, now) }
+        else if s.cursor > 0 { hold(mut s, std.num.min(s.cursor - 1, last), now) }
     } else if action == 22 && s.reviewing {
-        let next = next_index(s)
-        if wheel && next >= last { resume(mut s, now) }
-        else if next <= last { hold(mut s, next) }
+        let next = s.cursor + 1
+        if wheel && next >= last { resume(mut s) }
+        else if next <= last { hold(mut s, next, now) }
     }
 }
 
@@ -318,7 +275,7 @@ priv fn review_state(s: Session) -> u64 {
     if !s.listening || s.stopping || s.lines.is_empty() { return 0 }
     let flags: u64 = if s.reviewing { 3 } else { 1 }
     if s.cursor > 0 || (!s.visible && !s.reviewing) { flags += 4 }
-    if s.reviewing && next_index(s) < s.lines.len() { flags += 8 }
+    if s.reviewing && s.cursor + 1 < s.lines.len() { flags += 8 }
     if s.reviewing && s.scroll_review && s.position == 0 { flags += 16 }
     flags
 }

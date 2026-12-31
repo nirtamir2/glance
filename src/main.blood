@@ -39,10 +39,11 @@ priv fn display(mut s: Session) needs { Mac } {
         Mac.show(s.held.text, he, s.position, s.translate, s.cursor, s.held.seen, true, 0)
     } else if !s.visible || s.lines.is_empty() { Mac.hide() }
     else {
-        let delay = pace(mut s, Mac.now())
-        let row = current_line(s)
+        let now = Mac.now()
+        let delay = pace(mut s, now)
+        let row = s.lines[s.cursor]
         let he = if s.translate { row.translation.clone() } else { "" }
-        Mac.show(row.text, he, s.position, s.translate, s.cursor, row.seen, false, delay)
+        Mac.show(live_text(row, now), he, s.position, s.translate, s.cursor, row.seen, false, delay)
     }
 }
 
@@ -92,14 +93,16 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         for job in jobs { Mac.request(job.text, job.id, job.complete, job.source) }
         if !s.reviewing && e.kind != 24 { display(mut s) }
     } else if e.kind == 11 {
-        let row = translated(mut s, e.arg, payload(), Mac.now())
-        if s.translate && (((s.visible || s.reviewing) && row == s.cursor + 1) || (s.reviewing && s.held.id == e.arg)) {
+        let row = translated(mut s, e.arg, payload())
+        let live_update = s.visible && !s.reviewing && row > s.cursor
+        let held_update = s.reviewing && (row == s.cursor + 1 || s.held.id == e.arg)
+        if s.translate && (live_update || held_update) {
             display(mut s)
         }
     } else if e.kind == 23 && s.listening && s.visible && !s.reviewing {
         display(mut s)
     } else if e.kind == 25 && s.listening && !s.stopping && s.scroll_review {
-        leave_review(mut s, e.arg, Mac.now())
+        leave_review(mut s, e.arg)
         display(mut s)
     } else if e.kind == 12 || e.kind == 13 {
         s.starting = false

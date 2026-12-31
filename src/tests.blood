@@ -18,13 +18,13 @@ test "late results never replace a newer line and drafts are not saved" {
     let first = s.lines[s.lines.len() - 1].id
     let b = feed(mut s, "Next", 0, false, 1400)
     assert b == ""
-    assert translated(mut s, first, "שומעים אותי?", 2000) == 1
+    assert translated(mut s, first, "שומעים אותי?") == 1
     assert s.lines[s.lines.len() - 1].translation == ""
     assert transcript(s) == "Can you hear me?\nשומעים אותי?\n"
     reset(mut s)
     assert transcript(s).is_empty()
     assert feed(mut s, "New session", 0, true, 2000) == "New session"
-    assert translated(mut s, first, "ישן", 2000) == 0
+    assert translated(mut s, first, "ישן") == 0
     assert s.lines[s.lines.len() - 1].translation.is_empty()
 }
 
@@ -33,15 +33,15 @@ test "reader receives only committed rows, even when translations arrive out of 
     assert feed(mut s, "We should check", 0, false, 1000) == ""
     assert feed(mut s, "We should check the time", 0, false, 1100) == "We should check"
     let draft = s.lines[s.lines.len() - 1].id
-    assert translated(mut s, draft, "כדאי לבדוק", 2000) == 1
+    assert translated(mut s, draft, "כדאי לבדוק") == 1
     assert transcript(s).is_empty()
     assert feed(mut s, "We should check the time.", 0, true, 1200) == "We should check the time."
     let first = s.lines[s.lines.len() - 1].id
     assert feed(mut s, "כבר מאוחר", 1, true, 2200) == ""
     assert feed(mut s, "Let's go.", 0, true, 3200) == "Let's go."
-    assert translated(mut s, s.lines[s.lines.len() - 1].id, "בואו נלך.", 2000) == 3
-    assert translated(mut s, first, "כדאי לבדוק מה השעה.", 2000) == 1
-    assert translated(mut s, draft, "ישן", 2000) == 0
+    assert translated(mut s, s.lines[s.lines.len() - 1].id, "בואו נלך.") == 3
+    assert translated(mut s, first, "כדאי לבדוק מה השעה.") == 1
+    assert translated(mut s, draft, "ישן") == 0
     assert transcript(s).contains("כדאי לבדוק מה השעה.")
 }
 
@@ -57,12 +57,12 @@ test "corrected source invalidates visible Hebrew before the replacement arrives
     let s = Session {}
     assert feed(mut s, "We agreed on 50 percent", 0, false, 1000) == ""
     assert feed(mut s, "We agreed on 50 percent today", 0, false, 1400) == "We agreed on 50 percent"
-    translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 50 אחוז", 2000)
+    translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 50 אחוז")
     assert feed(mut s, "We agreed on 50 percent today at noon", 0, false, 1550) == ""
     assert s.lines[s.lines.len() - 1].translation.contains("50")
     assert feed(mut s, "We agreed on 15 percent today", 0, true, 1700) == "We agreed on 15 percent today"
     assert s.lines[s.lines.len() - 1].translation == ""
-    translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 15 אחוז היום", 2000)
+    translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 15 אחוז היום")
     assert s.lines[s.lines.len() - 1].translation.contains("15")
     assert !transcript(s).contains("50")
 }
@@ -72,8 +72,8 @@ test "late translation cannot revive a changed number while throttled" {
     assert feed(mut s, "We agreed on 5", 0, false, 1000) == ""
     assert feed(mut s, "We agreed on 5 percent", 0, false, 1400) == "We agreed on 5"
     let old = s.lines[s.lines.len() - 1].id
-    assert feed(mut s, "We agreed on 50 percent", 0, false, 1700) == ""
-    translated(mut s, old, "סיכמנו על 5", 2000)
+    assert feed(mut s, "We agreed on 50 percent", 0, false, 1699) == ""
+    translated(mut s, old, "סיכמנו על 5")
     assert s.lines[s.lines.len() - 1].translation.is_empty()
     assert feed(mut s, "We agreed on 50 percent", 0, true, 1900) == "We agreed on 50 percent"
 }
@@ -95,7 +95,7 @@ test "Spanish requests keep the source and English is skipped when already the t
     let s = Session { target: 0 }
     let jobs = ingest(mut s, "¿Te va bien a las diez?", 17, true, false, 1000)
     assert jobs.len() == 1 && jobs[0].source == 17
-    assert translated(mut s, jobs[0].id, "Does ten work for you?", 2000) == 1
+    assert translated(mut s, jobs[0].id, "Does ten work for you?") == 1
     assert feed(mut s, "Yes.", 0, true, 3000).is_empty()
     assert transcript(s).contains("Does ten work for you?")
     assert feed(mut s, "שלום", 1, true, 4000) == "שלום"

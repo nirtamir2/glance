@@ -14,6 +14,7 @@ static NSStatusItem *item;
 static CaptionPanel *panel;
 static LiveButton *liveButton;
 static NSTimer *advance;
+static CFTimeInterval correctionDeadline;
 static uint64_t displayedIndex, seenAt;
 static BOOL hasPhrase;
 static CGFloat cameraInset;
@@ -190,6 +191,7 @@ static void resetStreams(void) {
 
 void gc_hide(void) {
     reading = NO;
+    correctionDeadline = 0;
     [advance invalidate];
     advance = nil;
     hasPhrase = NO;
@@ -299,14 +301,16 @@ static NSString *spokenKey(NSString *text) {
         range:NSMakeRange(0,text.length) withTemplate:@""];
 }
 
+static void refreshAfter(NSTimeInterval interval) {
+    [advance invalidate];
+    advance = nil;
+    if (interval > 0)
+        advance = [NSTimer scheduledTimerWithTimeInterval:interval repeats:NO
+            block:^(NSTimer *timer) { post(AdvancePhrase,0,nil); }];
+}
+
 void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
     @autoreleasepool {
-        [advance invalidate];
-        advance = nil;
-        if (delay && !paused) {
-            advance = [NSTimer scheduledTimerWithTimeInterval:delay/1000.0 repeats:NO
-                block:^(NSTimer *timer) { post(AdvancePhrase,0,nil); }];
-        }
         BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
         BOOL append = !manual && !transition;
@@ -315,9 +319,21 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
         // from a different page, even if the speaker repeats the same words.
         if (hasPhrase && index == displayedIndex && dual && !target.length && translation.stringValue.length) {
             NSString *before = spokenKey(original.stringValue), *after = spokenKey(source);
-            if ([after isEqual:before] || [after hasPrefix:[before stringByAppendingString:@" "]])
+            if ([after isEqual:before] || [after hasPrefix:[before stringByAppendingString:@" "]]) {
                 target = translation.stringValue;
+            } else if (!manual && delay) {
+                // Give an in-flight correction one transition to replace both
+                // lines together. Never show the new words with stale ink.
+                CFTimeInterval now = CACurrentMediaTime();
+                if (!correctionDeadline) correctionDeadline = now + .12;
+                if (now < correctionDeadline) {
+                    refreshAfter(MIN(delay/1000.0,correctionDeadline - now));
+                    return;
+                }
+            }
         }
+        correctionDeadline = 0;
+        refreshAfter(paused ? 0 : delay/1000.0);
         displayedIndex = index;
         seenAt = stamp;
         hasPhrase = YES;
@@ -493,7 +509,9 @@ uint64_t gc_open(void) {
         panel.delegate = host;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
-        if (![defaults boolForKey:@"Seen"]) {
+        if (args.count == 2 && [args[1] isEqual:@"--listen"]) {
+            post(Toggle,0,nil);
+        } else if (![defaults boolForKey:@"Seen"]) {
             [defaults setBool:YES forKey:@"Seen"];
             render(@"Choose your languages in the Glance menu.",@"",NO,saved%10,NO);
             surface.mode = @"Glance";

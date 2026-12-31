@@ -170,6 +170,16 @@ static void testFastSpeech(void) {
     NSCAssert([translation.stringValue containsString:@"5"],@"Punctuation alone must not blink the translation");
     gc_show(UTF8(@"Budget of 50."),UTF8(@""),0,true,0,gc_now(),false,0);
     NSCAssert(!translation.stringValue.length,@"A changed number cannot leave stale Hebrew");
+    gc_show(UTF8(@"Budget of 50."),UTF8(@"תקציב של 50"),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,500);
+    NSCAssert(advance.valid && [original.stringValue isEqual:@"Budget of 50."] &&
+              [translation.stringValue isEqual:@"תקציב של 50"],@"Keep the pair intact during correction");
+    CFTimeInterval due = correctionDeadline;
+    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,480);
+    NSCAssert(due && due == correctionDeadline,@"Repeated drafts cannot extend a correction");
+    gc_show(UTF8(@"Budget of 60."),UTF8(@"תקציב של 60"),0,true,0,gc_now(),false,0);
+    NSCAssert(!advance && !correctionDeadline && [original.stringValue isEqual:@"Budget of 60."] &&
+              [translation.stringValue isEqual:@"תקציב של 60"],@"Swap the corrected pair together");
     gc_show(UTF8(@"Hello."),UTF8(@"שלום."),0,true,1,gc_now(),false,0);
     gc_show(UTF8(@"Hello."),UTF8(@""),0,true,2,gc_now(),false,0);
     NSCAssert(!translation.stringValue.length,@"New phrases never inherit a translation");

@@ -32,9 +32,11 @@ The first download contacts Hugging Face for the selected model files. Audio and
 
 ### Reading live captions
 
-Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Each caption gets 1.5 to 3.5 seconds of reading time when another is waiting. A translation gets its reading time when it appears on screen.
+To launch Glance and start system audio captions in one step, run `open ~/Applications/Glance.app --args --listen` while Glance is closed. A normal launch leaves listening off.
 
-During continuous speech, Glance aims to show the next waiting phrase within two seconds of recognizing it. If the queue falls behind, two short, finalized phrases can share one caption when both translations are ready. They stay separate in the transcript and scroll history. Reading time takes priority, so very fast speech can still build up a delay.
+Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Words appear as you speak. The last word of a draft can wait up to 380 ms for confirmation. Translation starts on a repeated prefix or a completed phrase.
+
+Glance moves on as soon as the next stable caption and its translation are ready. If a newer phrase has been waiting for one second, the panel jumps to the latest words even if the translation is still pending. Scroll back to see skipped phrases. All finalized phrases remain in the transcript.
 
 Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After two seconds outside the notch, Glance returns to the latest words if speech continued, or hides the panel until someone speaks again. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
 
