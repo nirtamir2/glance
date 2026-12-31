@@ -123,15 +123,92 @@ test "a late translation and the next queued translation both get full reading t
     assert pace(mut s, 15001) == 1499 && s.cursor == 3
 }
 
-test "catch up gradually after two seconds without skipping or flashing" {
+test "a batch of long lines advances one at a time without skipping or flashing" {
     let s = Session { translate: false }
     let long = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen."
     for i in 0..5 { feed(mut s, long, 0, true, 1000) }
-    assert pace(mut s, 1000) == 3500
-    assert pace(mut s, 4500) == 2750 && s.cursor == 1
-    assert pace(mut s, 7250) == 1500 && s.cursor == 2
-    assert pace(mut s, 8750) == 1500 && s.cursor == 3
-    assert pace(mut s, 10250) == 0 && s.cursor == 4
+    assert pace(mut s, 1000) == 2000
+    assert pace(mut s, 2999) == 1 && s.cursor == 0
+    assert pace(mut s, 3000) == 1500 && s.cursor == 1
+    assert pace(mut s, 4500) == 1500 && s.cursor == 2
+    assert pace(mut s, 6000) == 1500 && s.cursor == 3
+    assert pace(mut s, 7500) == 0 && s.cursor == 4
+}
+
+test "growing speech shortens the wait even if the current line began on time" {
+    let s = Session { translate: false }
+    feed(mut s, "Please remember to leave your keys on the table by the front door.", 0, true, 1000)
+    feed(mut s, "Then", 0, false, 1500)
+    assert pace(mut s, 1500) == 2680
+    feed(mut s, "Then turn", 0, false, 1900)
+    feed(mut s, "Then turn off the lights.", 0, true, 2800)
+    assert pace(mut s, 3499) == 1 && s.cursor == 0
+    assert pace(mut s, 3500) == 0 && s.cursor == 1
+}
+
+test "only fully translated queued phrases share a page and history stays separate" {
+    let s = Session { listening: true }
+    let jobs = ingest(mut s, "Wait.\nCome in.\nSit down.\nThank you.", 0, true, false, 1000)
+    translated(mut s, jobs[0].id, "רגע.", 1800)
+    translated(mut s, jobs[2].id, "שבו.", 2100)
+    translated(mut s, jobs[1].id, "היכנסו.", 2400)
+    translated(mut s, jobs[3].id, "תודה.", 2900)
+    assert pace(mut s, 3299) == 1 && s.cursor == 0
+    assert pace(mut s, 3300) == 1500 && s.cursor == 1 && s.paired
+    assert current_line(s).text == "Come in. Sit down."
+    assert current_line(s).translation == "היכנסו. שבו."
+    assert pace(mut s, 4799) == 1
+    assert pace(mut s, 4800) == 0 && s.cursor == 3 && !s.paired
+    navigate(mut s, 21, true, 5000)
+    assert s.held.text == "Sit down." && s.held.translation == "שבו."
+    navigate(mut s, 21, true, 5100)
+    assert s.held.text == "Come in." && s.held.translation == "היכנסו."
+    assert transcript(s) == "Wait.\nרגע.\n\nCome in.\nהיכנסו.\n\nSit down.\nשבו.\n\nThank you.\nתודה.\n"
+}
+
+test "a late result cannot attach another caption to the visible one" {
+    let s = Session {}
+    let jobs = ingest(mut s, "Wait.\nCome in.\nSit down.", 0, true, false, 1000)
+    translated(mut s, jobs[0].id, "רגע.", 1900)
+    translated(mut s, jobs[1].id, "היכנסו.", 2400)
+    assert pace(mut s, 3400) == 1500 && !s.paired
+    translated(mut s, jobs[2].id, "שבו.", 3500)
+    assert pace(mut s, 3500) == 1400 && current_line(s).text == "Come in."
+    assert pace(mut s, 4900) == 0 && current_line(s).text == "Sit down."
+}
+
+test "pause holds the full page and forward goes to the first unseen phrase" {
+    let s = Session { listening: true, target: 0 }
+    ingest(mut s, "Please stay here until I return with the tickets.\nIf the bus is late,\nwe can take a taxi instead.", 0, true, false, 1000)
+    assert pace(mut s, 2999) == 1
+    assert pace(mut s, 3000) == 0 && s.paired
+    feed(mut s, "See you.", 0, true, 3100)
+    feed(mut s, "Bye.", 0, true, 3150)
+    assert pace(mut s, 3200) == 1900
+    navigate(mut s, 17, false, 3300)
+    assert s.held.text == "If the bus is late, we can take a taxi instead."
+    assert pace(mut s, 10000) == 0 && review_state(s) == 15
+    navigate(mut s, 22, false, 10100)
+    assert !s.paired && s.held.text == "See you."
+    navigate(mut s, 18, false, 10200)
+    assert !s.reviewing && current_line(s).text == "Bye."
+}
+
+test "normal speed, drafts, different languages and long translations keep separate pages" {
+    let s = Session { listening: true, target: 0 }
+    ingest(mut s, "Go.\nNext.\nThen.", 0, true, false, 1000)
+    assert pace(mut s, 2500) == 1500 && !s.paired
+    reset(mut s)
+    feed(mut s, "Go.\nNext.", 0, true, 1000)
+    feed(mut s, "Then.", 0, false, 1200)
+    assert pace(mut s, 3200) == 1500 && !s.paired
+    feed(mut s, "עכשיו.", 1, true, 3300)
+    assert !can_pair(s)
+    reset(mut s)
+    let jobs = ingest(mut s, "Go.\nNext.\nThen.", 1, true, false, 4000)
+    translated(mut s, jobs[1].id, "Please check that you have everything with you.", 4100)
+    translated(mut s, jobs[2].id, "We can take a taxi to the station.", 4200)
+    assert pace(mut s, 6500) > 0 && !s.paired
 }
 
 test "two seconds in the queue keeps normal reading time even with a late translation" {

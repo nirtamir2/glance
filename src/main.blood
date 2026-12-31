@@ -40,7 +40,7 @@ priv fn display(mut s: Session) needs { Mac } {
     } else if !s.visible || s.lines.is_empty() { Mac.hide() }
     else {
         let delay = pace(mut s, Mac.now())
-        let row = s.lines[s.cursor]
+        let row = current_line(s)
         let he = if s.translate { row.translation.clone() } else { "" }
         Mac.show(row.text, he, s.position, s.translate, s.cursor, row.seen, false, delay)
     }

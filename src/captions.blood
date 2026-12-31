@@ -27,6 +27,7 @@ priv struct Session {
     committed: u64 = 0
     serial: u64 = 0
     cursor: u64 = 0
+    paired: bool = false
     entered: u64 = 0
     last_speech: u64 = 0
     held: Line = Line {}
@@ -119,6 +120,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         if !s.visible {
             if first_change == end { return jobs }
             s.cursor = first_change
+            s.paired = false
             s.entered = now
         } else if s.cursor >= s.lines.len() {
             s.cursor = s.lines.len() - 1
@@ -172,6 +174,7 @@ priv fn reset(mut s: Session) {
     s.lines = []
     s.committed = 0
     s.cursor = 0
+    s.paired = false
     s.entered = 0
     s.last_speech = 0
     s.held = Line {}
@@ -188,10 +191,42 @@ priv fn ready(mut s: Session) {
     s.listening = true
 }
 
+// Only combine unseen, committed phrases when advancing. A late result
+// must never add a second phrase to a page that is already on screen.
+priv fn compact(a: str, b: str) -> bool {
+    a.len() + b.len() < 88 && a.split(" ").len() + b.split(" ").len() <= 12
+}
+
+priv fn can_pair(s: Session) -> bool {
+    if s.cursor + 1 >= s.committed { return false }
+    let a = s.lines[s.cursor]
+    let b = s.lines[s.cursor + 1]
+    if s.entered < a.seen + 2000 || a.source != b.source || !compact(a.text, b.text) { return false }
+    if a.source == s.target { return true }
+    a.shown == a.text && b.shown == b.text && !a.translation.is_empty() &&
+        !b.translation.is_empty() && compact(a.translation, b.translation)
+}
+
+priv fn next_index(s: Session) -> u64 {
+    if s.paired { return s.cursor + 2 }
+    s.cursor + 1
+}
+
+priv fn current_line(s: Session) -> Line {
+    let a = s.lines[s.cursor]
+    if !s.paired { return a.clone() }
+    let b = s.lines[s.cursor + 1]
+    let text = std.text.join([a.text.clone(), b.text.clone()], " ")
+    let translation = if a.translation.is_empty() { "" } else {
+        std.text.join([a.translation.clone(), b.translation.clone()], " ")
+    }
+    Line { text, translation, source: a.source, seen: a.seen }
+}
+
 // A translation waiting in the queue has had zero time on screen. A late
 // translation starts its clock when it appears alongside the source.
 priv fn reading_deadline(s: Session) -> u64 {
-    let row = s.lines[s.cursor]
+    let row = current_line(s)
     let words = row.text.split(" ").len()
     let start = s.entered
     if s.translate && !row.translation.is_empty() {
@@ -199,13 +234,17 @@ priv fn reading_deadline(s: Session) -> u64 {
         start = std.num.max(start, row.translated_at)
     }
     let duration = std.num.clamp(450 + words * 210, 1500, 3500)
-    // Recover half the excess queueing delay per phrase. Never flash
-    // through a batch or take away the minimum reading time.
-    let catch_up_at = row.seen + 2000
-    if s.entered > catch_up_at {
-        duration -= std.num.min(duration - 1500, (s.entered - catch_up_at) / 2)
-    }
     let deadline = start + duration
+    // Give an isolated pair its full reading time. Once speech continues
+    // or we're draining a batch, aim to show the oldest waiting phrase
+    // within two seconds of recognition, even if this one started on time.
+    let next = next_index(s)
+    let waiting = s.lines[next].seen
+    let backlog = next + 1 < s.lines.len() || s.entered >= waiting + 2000
+    if backlog || s.last_speech > waiting {
+        let minimum = if s.paired { std.num.max(1500, words * 170) } else { 1500 }
+        deadline = std.num.min(deadline, std.num.max(start + minimum, waiting + 2000))
+    }
     if s.translate && row.guaranteed && row.requested == row.text && row.shown != row.text {
         deadline = std.num.max(deadline, row.last_request + 1500)
     }
@@ -213,19 +252,21 @@ priv fn reading_deadline(s: Session) -> u64 {
 }
 
 priv fn pace(mut s: Session, now: u64) -> u64 {
-    if !s.visible || s.reviewing || s.cursor + 1 >= s.lines.len() { return 0 }
+    if !s.visible || s.reviewing || next_index(s) >= s.lines.len() { return 0 }
     let deadline = reading_deadline(s)
     if deadline > now { return deadline - now }
-    s.cursor += 1
+    s.cursor = next_index(s)
     s.entered = now
-    if s.cursor + 1 >= s.lines.len() { return 0 }
+    s.paired = can_pair(s)
+    if next_index(s) >= s.lines.len() { return 0 }
     reading_deadline(s) - now
 }
 
 priv fn hold(mut s: Session, index: u64) {
+    if index != s.cursor || !s.visible { s.paired = false }
     s.cursor = index
     s.reviewing = true
-    let row = s.lines[index]
+    let row = current_line(s)
     s.held = Line { text: row.text.clone(), translation: row.translation.clone(), seen: row.seen, source: row.source }
     if s.translate && row.source != s.target && index >= s.committed && row.shown != row.text {
         s.serial += 1
@@ -235,6 +276,7 @@ priv fn hold(mut s: Session, index: u64) {
 
 priv fn resume(mut s: Session, now: u64) {
     s.reviewing = false
+    s.paired = false
     s.scroll_review = false
     s.held = Line {}
     if !s.lines.is_empty() {
@@ -266,8 +308,9 @@ priv fn navigate(mut s: Session, action: u64, wheel: bool, now: u64) {
         if !s.visible && !s.reviewing { hold(mut s, last) }
         else if s.cursor > 0 { hold(mut s, std.num.min(s.cursor - 1, last)) }
     } else if action == 22 && s.reviewing {
-        if wheel && s.cursor + 1 >= last { resume(mut s, now) }
-        else if s.cursor < last { hold(mut s, s.cursor + 1) }
+        let next = next_index(s)
+        if wheel && next >= last { resume(mut s, now) }
+        else if next <= last { hold(mut s, next) }
     }
 }
 
@@ -275,7 +318,7 @@ priv fn review_state(s: Session) -> u64 {
     if !s.listening || s.stopping || s.lines.is_empty() { return 0 }
     let flags: u64 = if s.reviewing { 3 } else { 1 }
     if s.cursor > 0 || (!s.visible && !s.reviewing) { flags += 4 }
-    if s.reviewing && s.cursor + 1 < s.lines.len() { flags += 8 }
+    if s.reviewing && next_index(s) < s.lines.len() { flags += 8 }
     if s.reviewing && s.scroll_review && s.position == 0 { flags += 16 }
     flags
 }
