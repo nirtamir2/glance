@@ -2,10 +2,9 @@ const screenView = document.querySelector('#screen')
 const captions = document.querySelector('.captions')
 const buttons = document.querySelectorAll('[data-place]')
 const toggle = document.querySelector('#toggle')
-const hebrew = document.querySelector('#he')
+const spanish = document.querySelector('#es')
 const english = document.querySelector('#en')
-const note = document.querySelector('#demo-note')
-const instructions = note.textContent
+const dragTip = document.querySelector('#drag-tip')
 const stage = document.querySelector('.stage')
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const meter = document.querySelectorAll('.meter path')
@@ -26,7 +25,7 @@ reducedMotion.addEventListener('change', () => {
 
 // Let the longest recorded pair size its own grid rows at every zoom level.
 // Replacing a draft never moves a bottom-anchored caption or its translation.
-for (const field of [english, hebrew]) {
+for (const field of [spanish, english]) {
   const sample = field.cloneNode(true)
   sample.id = field.id + '-size'
   sample.setAttribute('aria-hidden', 'true')
@@ -55,18 +54,18 @@ for (const button of buttons) button.onclick = event => {
   captions.style.removeProperty('transform')
   if (floating) captions.tabIndex = 0
   else captions.removeAttribute('tabindex')
-  note.textContent = floating ? 'Drag the captions or use the arrow keys to move them.' : instructions
+  dragTip.hidden = !floating
   if (floating && !event.detail) captions.focus({preventScroll:true})
 }
 captions.addEventListener('transitionend', () => screenView.classList.remove('moving'))
 toggle.onclick = () => {
-  hebrew.hidden = !hebrew.hidden
-  toggle.setAttribute('aria-checked', String(!hebrew.hidden))
-  document.querySelector('#pair').textContent = hebrew.hidden ? 'EN' : 'EN → HE'
+  english.hidden = !english.hidden
+  toggle.setAttribute('aria-checked', String(!english.hidden))
+  document.querySelector('#pair').textContent = english.hidden ? 'ES' : 'ES → EN'
   constrainPosition()
 }
 
-// Use the measured caption box so dragging works across screen sizes and RTL.
+// Use the measured caption box so dragging works across screen sizes.
 let drag
 function offset() {
   const frame = screenView.getBoundingClientRect()
@@ -107,21 +106,19 @@ captions.onkeydown = event => {
   move(x + direction[0] * 10, y + direction[1] * 10)
 }
 
-// An edited replay of Glance's local recognition trace, synced to the media
-// clock. Include the recognizer's real “one” → “call” correction.
+// Scripted captions follow the Spanish recording's media clock.
 const cues = [
-  [0, 'Listening…'],
-  [0.68, 'Could we move'],
-  [1.00, 'Could we move the meeting'],
-  [1.32, 'Could we move the meeting to'],
-  [2.56, 'Could we move the meeting to Thursday?'],
-  [3.48, 'Could we move the meeting to Thursday?', 'נוכל להעביר את הפגישה ליום חמישי?'],
-  [4.48, 'I have another one.'],
-  [4.8, 'I have another call.'],
-  [5.48, 'I have another call.', 'יש לי שיחה נוספת.'],
-  [6.2, 'On Wednesday'],
-  [6.52, 'On Wednesday morning.'],
-  [7.48, 'On Wednesday morning.', 'ביום רביעי בבוקר.']
+  [0, 'Escuchando…'],
+  [0.54, '¿Podemos'],
+  [0.92, '¿Podemos pasar la'],
+  [1.42, '¿Podemos pasar la reunión', 'Can we move the meeting'],
+  [2.10, '¿Podemos pasar la reunión al jueves?', 'Can we move the meeting to Thursday?'],
+  [3.32, 'Claro.', 'Sure.'],
+  [4.14, 'Claro. ¿Te va bien', 'Sure.'],
+  [4.84, 'Claro. ¿Te va bien a las diez?', 'Sure. Does ten work for you?'],
+  [6.24, 'Perfecto.', 'Perfect.'],
+  [7.26, 'Perfecto. Te mando la', 'Perfect.'],
+  [7.96, 'Perfecto. Te mando la invitación.', 'Perfect. I’ll send the invite.']
 ]
 const demo = document.querySelector('#demo')
 const players = document.querySelectorAll('[data-play]')
@@ -131,7 +128,7 @@ const seek = document.querySelector('#seek')
 const statusLabel = document.querySelector('#status')
 // Peak levels of demo.mp3 in 150ms slices. The range provides native
 // keyboard and touch seeking, and only the played portion is recolored.
-const levels = [9, 17, 18, 17, 26, 26, 18, 13, 15, 14, 3, 3, 3, 3, 3, 15, 21, 12, 18, 11, 3, 3, 3, 3, 3, 3, 32, 27, 16, 19, 15, 21, 15, 3, 3, 3, 3, 3, 3, 19, 18, 16, 16, 16, 17, 13, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+const levels = [3, 18, 25, 19, 31, 12, 28, 32, 29, 15, 11, 14, 8, 16, 7, 4, 3, 3, 3, 3, 21, 29, 21, 3, 30, 21, 26, 20, 23, 19, 9, 14, 11, 3, 3, 3, 3, 3, 3, 31, 30, 32, 20, 18, 3, 4, 29, 31, 19, 22, 14, 16, 15, 16, 6, 3, 3, 3, 3, 3]
 const wave = document.querySelector('#wave')
 const bars = levels.map((height, i) => {
   const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
@@ -164,7 +161,7 @@ function updateWords(field, text, animate) {
     span.textContent = (i ? ' ' : '') + words[i]
     if (animate) {
       span.className = 'incoming'
-      if (field === english) span.style.animationDelay = Math.min(i - first, 2) * 32 + 'ms'
+      if (field === spanish) span.style.animationDelay = Math.min(i - first, 2) * 32 + 'ms'
     }
     field.insertBefore(span, anchor)
   }
@@ -195,8 +192,8 @@ function sync(stream = false) {
   if (cue !== activeCue) {
     activeCue = cue
     const animate = stream && !demo.seeking && !reducedMotion.matches && cue !== cues[0]
-    updateWords(english, cue[1], animate)
-    updateWords(hebrew, cue[2] || '', animate)
+    updateWords(spanish, cue[1], animate)
+    updateWords(english, cue[2] || '', animate)
     constrainPosition()
   }
   const progress = Math.min(9, Math.round(demo.currentTime * 10) / 10)
@@ -233,7 +230,7 @@ function updatePlayer() {
   cancelAnimationFrame(frame)
   const playing = !demo.paused
   const finished = demo.ended || demo.currentTime >= seek.max
-  statusLabel.textContent = playing ? 'Playing' : finished ? 'Finished' : demo.currentTime ? 'Paused' : 'Preview'
+  statusLabel.textContent = playing ? 'Playing' : finished ? 'Finished' : demo.currentTime ? 'Paused' : 'Web demo'
   for (const button of players) {
     button.querySelector('path').setAttribute('d', playing ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M4 2L14 8 4 14Z')
     button.querySelector('span').textContent = playing ? 'Pause demo' : finished ? 'Replay demo' : demo.currentTime ? 'Resume demo' : 'Play demo'

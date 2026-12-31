@@ -5,7 +5,7 @@
 
 <p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
-![Glance displaying English and Hebrew captions below a MacBook notch](site/social.png)
+![Glance web demo showing Spanish captions and an English translation below a MacBook notch](site/social.png)
 
 Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The app includes the speech and translation models. It needs no account, Python runtime, API key or internet connection once installed.
 
@@ -53,7 +53,7 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 [Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay and [menu controls](mac/Controls.m). The [Core Audio tap](mac/Audio.m) feeds a bounded ring buffer, then a worker resamples to mono at 16 kHz. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the INT8 OPUS-MT English-to-Hebrew model on a separate queue.
 
-The interactive [landing page](site) plays a nine-second [synthetic voice sample](site/demo.mp3) on request. The captions are an edited replay of Glance's recognition and translation output. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
+The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Mac app currently supports English and Hebrew. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
 Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 

@@ -136,10 +136,10 @@ p {color:var(--sub); margin:0; line-height:1.55}
   line-height:1.25; font-weight:510; letter-spacing:-.018em;
   box-shadow:0 12px 26px -12px #070b1670,inset 0 0 0 1px #ffffff23;
 }
-#en,#en-size {grid-area:1 / 1}
-#he,#he-size {grid-area:2 / 1; color:#c3bfff; font-size:.93em; letter-spacing:normal}
-#en-size,#he-size {visibility:hidden; pointer-events:none; user-select:none}
-#he[hidden] ~ #he-size {display:none}
+#es,#es-size {grid-area:1 / 1}
+#en,#en-size {grid-area:2 / 1; color:#c3bfff; font-size:.93em; letter-spacing:normal}
+#es-size,#en-size {visibility:hidden; pointer-events:none; user-select:none}
+#en[hidden] ~ #en-size {display:none}
 [data-mode=notch] .captions {border-radius:0 0 24px 24px; background:#000; box-shadow:0 14px 28px -14px #08081280}
 [data-mode=top] .captions {transform:translate(calc(50cqw - 50%),55px)}
 [data-mode=bottom] .captions {transform:translate(calc(50cqw - 50%),calc(100cqh - 100% - 34px))}
@@ -357,7 +357,7 @@ footer a {text-decoration:none; color:#d5d5e0}
   .crown div {gap:5px}
   #pair {font-size:9px}
   .captions {padding-block:10px 14px}
-  #he,#he-size {text-wrap:balance}
+  .captions {text-wrap:balance}
   .bar {height:31px}
   .bar:after {width:25%}
   .bar strong {font-size:0}

@@ -31,6 +31,10 @@ with sync_playwright() as pw:
     page.route("https://glance.test/**", local_file)
     page.goto('https://glance.test/')
     assert page.locator('audio').evaluate('a => a.paused')
+    assert page.locator('#es').get_attribute('lang') == 'es'
+    assert page.locator('#es').inner_text() == '¿Podemos pasar la reunión al jueves?'
+    assert page.locator('#en').inner_text() == 'Can we move the meeting to Thursday?'
+    assert page.get_by_role('switch', name='English translation').is_checked()
     stage = page.locator('.stage')
     assert stage.evaluate('e => !e.getAnimations({subtree:true}).length')
     page.locator('.download').hover()
@@ -65,10 +69,12 @@ with sync_playwright() as pw:
                        !document.querySelector('.captions').getAnimations().length
             }"""), (width, mode)
         page.locator('#toggle').click()
-        assert not page.locator('#he').is_visible()
-        assert page.locator('#pair').inner_text() == 'EN'
+        assert not page.locator('#en').is_visible()
+        assert page.locator('#es').is_visible()
+        assert page.locator('#pair').inner_text() == 'ES'
         page.locator('#toggle').click()
-        assert page.locator('#he').is_visible()
+        assert page.locator('#en').is_visible()
+        assert page.locator('#pair').inner_text() == 'ES → EN'
     # The complete computer should fit on a short laptop. Freeze the intro
     # to inspect its layers without relying on the speed of the test runner.
     page.set_viewport_size({'width': 1280, 'height': 720})
@@ -85,12 +91,12 @@ with sync_playwright() as pw:
     assert page.locator('audio').evaluate('a => a.paused')
     page.locator('#toggle').press('Enter')
     assert stage.evaluate('e => !e.getAnimations({subtree:true}).length')
-    assert page.locator('#en').evaluate('e => getComputedStyle(e).opacity') == '1'
+    assert page.locator('#es').evaluate('e => getComputedStyle(e).opacity') == '1'
     page.locator('#toggle').press('Enter')
     page.set_viewport_size({'width': 1440, 'height': 900})
     # A correction changes only the affected word, even in the middle.
     assert page.evaluate("""() => {
-        const line = document.querySelector('#en'), initial = line.textContent
+        const line = document.querySelector('#es'), initial = line.textContent
         updateWords(line, 'We need 5 more chairs.', false)
         const [first, , , , last] = line.children
         updateWords(line, 'We need 50 more chairs.', true)
@@ -118,41 +124,43 @@ with sync_playwright() as pw:
     page.evaluate("""() => {
         window.trace = []
         new MutationObserver(() => {
-            const line = document.querySelector('#en')
-            const he = document.querySelector('#he')
-            window.trace.push([line.textContent, he.textContent,
+            const line = document.querySelector('#es')
+            const translation = document.querySelector('#en')
+            window.trace.push([line.textContent, translation.textContent,
               [...line.children].map(node => node.style.animationDelay),
-              [...he.children].every(node => getComputedStyle(node).animationDelay === '0s')])
+              [...translation.children].every(node => getComputedStyle(node).animationDelay === '0s')])
         }).observe(document.querySelector('.captions'), {childList:true,subtree:true})
     }""")
     page.locator('.try').click()
     page.wait_for_function('document.querySelector("audio").currentTime > 1.36', timeout=5000)
     page.locator('.play').click()
+    page.wait_for_function('document.querySelector("#status").textContent === "Paused"', timeout=3000)
     assert page.locator('#demo').evaluate('a=>a.paused')
     assert page.locator('.incoming').count() == 0
-    assert page.evaluate("""trace.some(([text,,delay]) => text === 'Could we move the meeting' &&
-        delay[0] === '0ms' && delay[1] === '32ms' && delay[2] === '64ms')""")
+    assert page.evaluate("""trace.some(([text,,delay]) => text === '¿Podemos pasar la' &&
+        delay[0] === '0ms' && delay[1] === '0ms' && delay[2] === '32ms')""")
     slider = page.locator('#seek').bounding_box()
     y = slider['y'] + slider['height']/2
     page.mouse.move(slider['x'] + 10, y)
     page.mouse.down()
     page.mouse.move(slider['x'] + slider['width'] * .64, y, steps=6)
     page.mouse.up()
-    page.wait_for_function('document.querySelector("#he").textContent.includes("נוספת")', timeout=3000)
+    page.wait_for_function('document.querySelector("#en").textContent.includes("Does ten work for you?")', timeout=3000)
     assert page.locator('#demo').evaluate('a=>a.paused')
     assert page.locator('.incoming').count() == 0
     page.locator('#seek').press('End')
-    page.wait_for_function('document.querySelector("#he").textContent.includes("בבוקר")', timeout=3000)
+    page.wait_for_function('document.querySelector("#en").textContent.includes("send the invite")', timeout=3000)
     page.locator('#seek').press('Home')
-    page.wait_for_function('document.querySelector("#en").textContent.includes("Listening")', timeout=3000)
+    page.wait_for_function('document.querySelector("#es").textContent.includes("Escuchando")', timeout=3000)
     assert page.locator('#demo').evaluate('a=>a.paused')
     page.locator('.play').click()
-    page.wait_for_function('document.querySelector("#he").textContent.includes("חמישי")', timeout=5000)
+    page.wait_for_function('document.querySelector("#en").textContent.includes("to Thursday?")', timeout=5000)
     page.wait_for_function('document.querySelector("audio").ended', timeout=10000)
-    assert page.evaluate("""trace.some(([text]) => text === 'I have another one.') &&
-                            trace.some(([text,he,,same]) => text === 'I have another call.' &&
-                              he === 'יש לי שיחה נוספת.' && same)""")
-    assert page.locator('#he').inner_text() == "ביום רביעי בבוקר."
+    assert page.evaluate("""trace.some(([text,en]) => text === 'Claro.' && en === 'Sure.') &&
+                            trace.some(([text,en,,same]) => text === 'Claro. ¿Te va bien a las diez?' &&
+                              en === 'Sure. Does ten work for you?' && same)""")
+    assert page.locator('#es').inner_text() == 'Perfecto. Te mando la invitación.'
+    assert page.locator('#en').inner_text() == 'Perfect. I’ll send the invite.'
     assert page.locator('.play span').text_content() == 'Replay demo'
     page.locator('.play').click()
     page.wait_for_function('document.querySelector("audio").currentTime < 1')
