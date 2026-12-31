@@ -1,0 +1,25 @@
+#import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+
+// Event kinds mirror src/main.blood. Only this bridge crosses the Blood ABI.
+typedef NS_ENUM(uint64_t, Action) {
+    Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
+    Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed
+};
+void post(Action action, uint64_t arg, NSString *text);
+NSString *resource(NSString *relative);
+void gc_stop(void);
+void gc_start(uint64_t lang);
+NSString *translateText(NSString *text);
+int smokeTest(NSString *path, NSUInteger language);
+
+@interface Recognizer : NSObject
+- (instancetype)initWithLanguage:(NSUInteger)language
+                         output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
+- (void)feed:(const float *)pcm count:(NSUInteger)count;
+- (void)finish;
+@end
+
+void prepareControls(void);
+void showControls(NSButton *anchor);
+void updateControls(BOOL live, BOOL finishing, BOOL hasShortcut, NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count);

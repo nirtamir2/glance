@@ -1,0 +1,11 @@
+# Third-party software and models
+
+The MIT license in this repository covers Glance. Each bundled component keeps its own license. The app packages the notices in Contents/Resources/Licenses.
+
+- [Blood](https://github.com/anomalyco/blood), MIT. The runtime includes third-party and Unicode notices.
+- [TinyASR and TinyLID](https://github.com/dkaraush/tinyasr) by Telegram, Apache 2.0. [Model card and attribution](https://huggingface.co/TelegramMessenger/TinyASR) including YODAS v3 (ESPnet, CC BY 3.0). English uses en-ru-uk, Hebrew uses he. The voice activity detector is [Silero VAD](https://github.com/snakers4/silero-vad), MIT.
+- [Helsinki-NLP OPUS-MT English to Hebrew](https://huggingface.co/Helsinki-NLP/opus-mt-en-he), Apache 2.0. The bundled [CTranslate2 INT8 conversion](https://huggingface.co/manancode/opus-mt-en-he-ctranslate2-android) and tokenizers are by manancode, Apache 2.0.
+- [CTranslate2](https://github.com/OpenNMT/CTranslate2), MIT. Its dependencies include [ruy](https://github.com/google/ruy), cpuinfo, clog, spdlog, fmt, [BS::thread_pool](https://github.com/bshoshany/thread-pool) (Copyright 2021–2026 Barak Shoshany, MIT), JSON for Modern C++ (Copyright 2013–2022 Niels Lohmann, MIT), half and neon_mathfun.
+- [SentencePiece](https://github.com/google/sentencepiece), Apache 2.0, with Abseil, protobuf-lite, Darts and esaxx.
+
+The build downloads unmodified snapshots pinned in scripts/deps.sh and scripts/models.py. Checksums refer to the uncompressed resources. The original model weights are not stored in the Git repository.

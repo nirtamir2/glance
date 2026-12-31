@@ -1,0 +1,95 @@
+namespace glance
+
+// A draft can change on every decoding step. Only final rows can be exported.
+priv struct Line {
+    id: u64 = 0
+    text: str = ""
+    hebrew: str = ""
+    source: u64 = 0
+}
+
+priv struct Session {
+    lines: Vec<Line> = []
+    current: Line = Line {}
+    previous: str = ""
+    requested: str = ""
+    serial: u64 = 0
+    last_request: u64 = 0
+    listening: bool = false
+    stopping: bool = false
+    translate: bool = true
+    position: u64 = 0
+    language: u64 = 0
+    visible: bool = false
+}
+
+// Don't send the unstable tail (e.g. the second digit of a number) to OPUS.
+priv fn repeated_prefix(previous: str, draft: str) -> str {
+    let old = previous.split(" ")
+    let shared: Vec<str> = []
+    for word in draft.split(" ") {
+        if shared.len() >= old.len() || old[shared.len()] != word { break }
+        shared.push(word.clone())
+    }
+    if shared.len() < 3 { return "" }
+    std.text.join(shared, " ")
+}
+
+priv fn update(mut s: Session, text: str, language: u64, final_line: bool, now: u64) -> str {
+    if text.is_empty() { return "" }
+    if s.previous.is_empty() {
+        s.current = Line { source: language }
+        s.requested = ""
+        s.last_request = 0
+    }
+    s.current.text = text.clone()
+    let candidate = if final_line { text.clone() } else { repeated_prefix(s.previous, text) }
+    s.previous = if final_line { "" } else { text.clone() }
+    let eligible = s.translate && language == 0 && !candidate.is_empty()
+    let request = eligible && (final_line || (candidate != s.requested && now >= s.last_request + 720))
+    if request {
+        s.serial += 1
+        s.current.id = s.serial
+        s.last_request = now
+        s.requested = candidate.clone()
+    }
+    if final_line {
+        if !eligible { s.current.id = 0 }
+        s.lines.push(Line { id: s.current.id, text: text.clone(), source: language })
+    }
+    s.visible = true
+    if request { candidate } else { "" }
+}
+
+priv fn translated(mut s: Session, id: u64, result: str) {
+    if id == 0 { return }
+    if s.current.id == id { s.current.hebrew = result.clone() }
+    let i = s.lines.len()
+    while i > 0 {
+        i -= 1
+        if s.lines[i].id == id {
+            s.lines[i].hebrew = result.clone()
+            break
+        }
+        if s.lines[i].id > 0 && s.lines[i].id < id { break }
+    }
+}
+
+priv fn transcript(s: Session) -> str {
+    let rows: Vec<str> = []
+    for line in s.lines {
+        rows.push(line.text.clone())
+        if !line.hebrew.is_empty() { rows.push(line.hebrew.clone()) }
+        rows.push("")
+    }
+    std.text.join(rows, "\n")
+}
+
+priv fn reset(mut s: Session) {
+    // Keep the generation counter across sessions to reject late translations.
+    s.lines = []
+    s.current = Line {}
+    s.requested = ""
+    s.previous = ""
+    s.visible = false
+}

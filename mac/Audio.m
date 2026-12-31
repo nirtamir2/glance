@@ -1,0 +1,160 @@
+#import "Glance.h"
+#import <CoreAudio/CoreAudio.h>
+#import <CoreAudio/AudioHardware.h>
+#import <CoreAudio/CATapDescription.h>
+#import <CoreAudio/AudioHardwareTapping.h>
+#import <stdatomic.h>
+
+// Core Audio writes to this single-producer ring. Only the worker resamples,
+// decodes or allocates buffers. System sound is never sent to a file.
+enum { Capacity = 131072, Chunk = 4096 };
+typedef struct {
+    _Atomic uint64_t write, read;
+    float samples[Capacity];
+} Ring;
+
+@interface Sound : NSObject {
+    AudioObjectID tap, aggregate;
+    AudioDeviceIOProcID proc;
+    Ring ring;
+    dispatch_queue_t worker;
+    dispatch_source_t wake;
+    Recognizer *decoder;
+    AVAudioConverter *converter;
+    AVAudioPCMBuffer *input, *output;
+    BOOL running;
+}
+@end
+
+static Sound *active;
+
+static void receive(Ring *r, const AudioBufferList *list) {
+    if (!list || list->mNumberBuffers == 0) return;
+    AudioBuffer b = list->mBuffers[0];
+    if (!b.mData || b.mNumberChannels != 1) return;
+    uint64_t start = atomic_load(&r->write);
+    unsigned n = b.mDataByteSize/sizeof(float);
+    if (n > Capacity - (start - atomic_load(&r->read))) return;
+    unsigned pos = start % Capacity;
+    unsigned first = MIN(n,Capacity-pos);
+    memcpy(r->samples+pos,b.mData,first*sizeof(float));
+    if (n>first) memcpy(r->samples,(float *)b.mData+first,(n-first)*sizeof(float));
+    atomic_store(&r->write,start+n);
+}
+
+@implementation Sound
+- (void)drain {
+    @autoreleasepool {
+        uint64_t end = atomic_load(&ring.write);
+        uint64_t at = atomic_load(&ring.read);
+        while (at < end) {
+            unsigned n = (unsigned)MIN(MIN(Chunk,end-at),Capacity-(at%Capacity));
+            input.frameLength = n;
+            memcpy(input.floatChannelData[0],ring.samples+(at%Capacity),n*sizeof(float));
+            at += n;
+            atomic_store(&ring.read,at);
+            __block BOOL consumed = NO;
+            NSError *error = nil;
+            output.frameLength = 0;
+            [converter convertToBuffer:output error:&error withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count, AVAudioConverterInputStatus *status) {
+                if (consumed) { *status = AVAudioConverterInputStatus_NoDataNow; return nil; }
+                consumed = YES;
+                *status = AVAudioConverterInputStatus_HaveData;
+                return self->input;
+            }];
+            if (error) {
+                dispatch_async(dispatch_get_main_queue(), ^{ if (active==self && self->running) [self end:error.localizedDescription]; });
+                return;
+            }
+            if (output.frameLength) [decoder feed:output.floatChannelData[0] count:output.frameLength];
+        }
+    }
+}
+
+- (OSStatus)connect {
+    CATapDescription *desc = [[CATapDescription alloc] initMonoGlobalTapButExcludeProcesses:@[]];
+    desc.name = @"Glance captions";
+    desc.privateTap = YES;
+    desc.muteBehavior = CATapUnmuted;
+    OSStatus result = AudioHardwareCreateProcessTap(desc,&tap);
+    if (result) return result;
+    AudioStreamBasicDescription format = {};
+    UInt32 size = sizeof(format);
+    AudioObjectPropertyAddress address = {kAudioTapPropertyFormat,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    result = AudioObjectGetPropertyData(tap,&address,0,NULL,&size,&format);
+    if (result) return result;
+    if (format.mFormatID != kAudioFormatLinearPCM || !(format.mFormatFlags & kAudioFormatFlagIsFloat) ||
+        format.mBitsPerChannel != 32 || format.mChannelsPerFrame != 1 || format.mSampleRate <= 0) return kAudioFormatUnsupportedDataFormatError;
+    AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:format.mSampleRate channels:1];
+    AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
+    input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
+    output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:speech frameCapacity:ceil(Chunk*16000/format.mSampleRate)+128];
+    converter = [[AVAudioConverter alloc] initFromFormat:native toFormat:speech];
+    if (!input || !output || !converter) return kAudioFormatUnsupportedDataFormatError;
+    NSDictionary *config = @{
+        @kAudioAggregateDeviceNameKey:@"Glance",
+        @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
+        @kAudioAggregateDeviceIsPrivateKey:@YES,
+        @kAudioAggregateDeviceTapAutoStartKey:@YES,
+        @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:desc.UUID.UUIDString,@kAudioSubTapDriftCompensationKey:@YES}]
+    };
+    result = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config,&aggregate);
+    if (result) return result;
+    wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,worker);
+    __weak Sound *weakSelf = self;
+    dispatch_source_set_event_handler(wake,^{ [weakSelf drain]; });
+    dispatch_resume(wake);
+    Ring *r = &ring;
+    dispatch_source_t signal = wake;
+    result = AudioDeviceCreateIOProcIDWithBlock(&proc,aggregate,NULL,
+        ^(const AudioTimeStamp *now,const AudioBufferList *in,const AudioTimeStamp *start,AudioBufferList *out,const AudioTimeStamp *end){
+            receive(r,in);
+            dispatch_source_merge_data(signal,1);
+        });
+    if (result) return result;
+    return AudioDeviceStart(aggregate,proc);
+}
+
+- (void)begin:(NSUInteger)language {
+    running = YES;
+    worker = dispatch_queue_create("glance.recognition", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+    dispatch_async(worker,^{
+        self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
+            dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
+        }];
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (!self->running) return;
+            if (!self->decoder) { [self end:@"Unable to load the speech models in Glance.app."]; return; }
+            OSStatus status = [self connect];
+            if (status) [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)status]];
+        });
+    });
+}
+
+- (void)end:(NSString *)error {
+    if (!running) return;
+    running = NO;
+    if (proc) {
+        AudioDeviceStop(aggregate,proc);
+        AudioDeviceDestroyIOProcID(aggregate,proc);
+    }
+    if (wake) dispatch_source_cancel(wake);
+    if (aggregate) AudioHardwareDestroyAggregateDevice(aggregate);
+    if (tap) AudioHardwareDestroyProcessTap(tap);
+    dispatch_async(worker,^{
+        [self drain];
+        [self->decoder finish];
+        self->decoder = nil;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (active == self) active = nil;
+            post(error ? Failed : Stopped,0,error);
+        });
+    });
+}
+@end
+
+void gc_start(uint64_t language) {
+    active = [Sound new];
+    [active begin:language];
+}
+void gc_stop(void) { [active end:nil]; }

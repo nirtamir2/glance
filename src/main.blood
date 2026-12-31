@@ -1,0 +1,108 @@
+namespace glance
+
+@repr(C) @derive(Copy)
+priv struct Event {
+    kind: u64
+    arg: u64
+}
+
+priv extern service Mac {
+    fn open() -> u64 = "gc_open"
+    fn next() -> Event = "gc_next"
+    fn read(mut bytes: [u8]) -> u64 = "gc_read"
+    fn status(active: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64) = "gc_status"
+    fn show(text: [u8], second: [u8], draft: bool, position: u64) = "gc_show"
+    fn hide() = "gc_hide"
+    fn start(lang: u64) = "gc_start"
+    fn stop() = "gc_stop"
+    fn request(text: [u8], id: u64, final_line: bool) = "gc_request"
+    fn now() -> u64 = "gc_now"
+    fn export_text(text: [u8], save: bool) = "gc_export"
+    fn alert(text: [u8]) = "gc_alert"
+}
+
+priv fn payload() -> str needs { Mac } {
+    let buf = Vec.filled<u8>(32768, 0)
+    let n = Mac.read(mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+priv fn display(s: Session) needs { Mac } {
+    if !s.visible { Mac.hide() }
+    else {
+        let he = if s.translate { s.current.hebrew.clone() } else { "" }
+        Mac.show(s.current.text, he, !s.previous.is_empty(), s.position)
+    }
+}
+
+// UI commands and worker responses have a single owner on the main thread.
+priv fn handle(mut s: Session, e: Event) needs { Mac } {
+    if e.kind == 1 && !s.stopping {
+        if s.listening {
+            s.stopping = true
+            Mac.stop()
+        } else {
+            reset(mut s)
+            s.listening = true
+            Mac.start(s.language)
+        }
+    } else if e.kind == 2 {
+        s.position = e.arg
+        if !s.listening {
+            Mac.show("Could we meet on Thursday?", if s.translate && s.language != 1 { "אפשר להיפגש ביום חמישי?" } else { "" }, false, s.position)
+            return
+        }
+        display(s)
+    } else if e.kind == 3 && !s.listening {
+        s.language = e.arg
+    } else if e.kind == 4 {
+        s.translate = !s.translate
+        if s.translate && s.current.source == 0 && !s.current.text.is_empty() && s.current.hebrew.is_empty() {
+            s.serial += 1
+            s.current.id = s.serial
+            Mac.request(s.current.text, s.serial, false)
+        }
+        display(s)
+    } else if e.kind == 5 {
+        Mac.show("Could we meet on Thursday?", if s.translate && s.language != 1 { "אפשר להיפגש ביום חמישי?" } else { "" }, false, s.position)
+    } else if e.kind == 6 || e.kind == 7 {
+        Mac.export_text(transcript(s), e.kind == 7)
+    } else if e.kind == 8 {
+        reset(mut s)
+        Mac.hide()
+    } else if (e.kind == 9 || e.kind == 10) && s.listening {
+        let text = payload()
+        let request = update(mut s, text, e.arg, e.kind == 10, Mac.now())
+        if !request.is_empty() { Mac.request(request, s.current.id, e.kind == 10) }
+        if !s.stopping { display(s) }
+    } else if e.kind == 11 {
+        translated(mut s, e.arg, payload())
+        if s.visible && s.current.id == e.arg && s.translate { display(s) }
+    } else if e.kind == 12 || e.kind == 13 {
+        s.listening = false
+        s.stopping = false
+        s.visible = false
+        Mac.hide()
+        if e.kind == 13 { Mac.alert(payload()) }
+    } else if e.kind == 14 {
+        s.visible = false
+        Mac.hide()
+    } else if e.kind == 15 {
+        s.translate = false
+        display(s)
+        Mac.alert(payload())
+    }
+}
+
+pub fn main() {
+    provide { Mac } {
+        let prefs = Mac.open()
+        let s = Session { position: prefs % 10, language: prefs / 10 % 10, translate: prefs < 100 }
+        while true {
+            Mac.status(s.listening, s.stopping, s.position, s.language, s.translate, s.lines.len())
+            let e = Mac.next()
+            if e.kind == 0 { break }
+            handle(mut s, e)
+        }
+    }
+}

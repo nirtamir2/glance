@@ -1,0 +1,7 @@
+.deps/
+build/
+.blood/
+.vercel/
+.DS_Store
+*.local
+.env*

@@ -1,0 +1,31 @@
+namespace glance
+
+test "translation waits for a repeated prefix" {
+    assert repeated_prefix("I said 50", "I said 15") == ""
+    assert repeated_prefix("See you on Friday", "See you on Thursday") == "See you on"
+}
+
+test "late results never replace a newer line and drafts are not saved" {
+    let s = Session {}
+    let a = update(mut s, "Can you hear me?", 0, true, 1000)
+    assert a == "Can you hear me?"
+    let first = s.current.id
+    let b = update(mut s, "Next", 0, false, 1400)
+    assert b == ""
+    translated(mut s, first, "שומעים אותי?")
+    assert s.current.hebrew == ""
+    assert transcript(s) == "Can you hear me?\nשומעים אותי?\n"
+    reset(mut s)
+    assert transcript(s).is_empty()
+    assert update(mut s, "New session", 0, true, 2000) == "New session"
+    translated(mut s, first, "ישן")
+    assert s.current.hebrew.is_empty()
+}
+
+test "Hebrew speech and disabled translation bypass OPUS" {
+    let s = Session {}
+    assert update(mut s, "שלום", 1, true, 2000).is_empty()
+    s.translate = false
+    assert update(mut s, "Greetings", 0, true, 2200).is_empty()
+    assert transcript(s).contains("שלום")
+}
