@@ -5,7 +5,7 @@ APP := build/Glance.app
 BIN := $(APP)/Contents/MacOS/Glance
 RES := $(APP)/Contents/Resources
 
-.PHONY: all check test clean zip run
+.PHONY: all check test test-overlay test-site clean zip run
 all: $(APP)/Contents/_CodeSignature/CodeResources
 
 .deps/ready: scripts/deps.sh scripts/native.sh scripts/models.py scripts/models.sha256
@@ -42,6 +42,13 @@ check: build/libglancemt.a
 test: check all
 	blood test
 	bash tests/smoke.sh
+
+test-overlay: all
+	clang -Wall -Werror -fobjc-arc -Imac tests/overlay.m -framework AppKit -framework Carbon -framework QuartzCore -o build/overlay-test
+	build/overlay-test
+
+test-site:
+	uv run --no-project --with playwright python tests/site.py
 
 run: all
 	open $(APP)

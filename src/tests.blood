@@ -29,3 +29,59 @@ test "Hebrew speech and disabled translation bypass OPUS" {
     assert update(mut s, "Greetings", 0, true, 2200).is_empty()
     assert transcript(s).contains("שלום")
 }
+
+test "corrected source invalidates visible Hebrew before the replacement arrives" {
+    let s = Session {}
+    assert update(mut s, "We agreed on 50 percent", 0, false, 1000) == ""
+    assert update(mut s, "We agreed on 50 percent today", 0, false, 1400) == "We agreed on 50 percent"
+    translated(mut s, s.current.id, "סיכמנו על 50 אחוז")
+    assert update(mut s, "We agreed on 50 percent today at noon", 0, false, 1550) == ""
+    assert s.current.hebrew.contains("50")
+    assert update(mut s, "We agreed on 15 percent today", 0, true, 1700) == "We agreed on 15 percent today"
+    assert s.current.hebrew == ""
+    translated(mut s, s.current.id, "סיכמנו על 15 אחוז היום")
+    assert s.current.hebrew.contains("15")
+    assert !transcript(s).contains("50")
+}
+
+test "late translation cannot revive a changed number while throttled" {
+    let s = Session {}
+    assert update(mut s, "We agreed on 5", 0, false, 1000) == ""
+    assert update(mut s, "We agreed on 5 percent", 0, false, 1400) == "We agreed on 5"
+    let old = s.current.id
+    assert update(mut s, "We agreed on 50 percent", 0, false, 1700) == ""
+    translated(mut s, old, "סיכמנו על 5")
+    assert s.current.hebrew.is_empty()
+    assert update(mut s, "We agreed on 50 percent", 0, true, 1900) == "We agreed on 50 percent"
+}
+
+test "Look Back snapshots the last three completed captions while live text advances" {
+    let s = Session {}
+    assert history(s) == ""
+    assert update(mut s, "One", 0, true, 1000) == "One"
+    assert update(mut s, "Two", 0, true, 2000) == "Two"
+    translated(mut s, s.current.id, "שתיים")
+    assert update(mut s, "שלוש", 1, true, 3000) == ""
+    assert update(mut s, "Four", 0, true, 4000) == "Four"
+    s.reviewing = true
+    let snapshot = history(s)
+    assert snapshot == "Two\nשתיים\nשלוש\n\nFour\n"
+    assert update(mut s, "Five", 0, false, 5000) == ""
+    assert history(s) == snapshot
+    assert s.current.text == "Five"
+    s.translate = false
+    assert history(s) == "Two\n\nשלוש\n\nFour\n"
+}
+
+test "cancelled startup preserves the last conversation until audio is ready" {
+    let s = Session {}
+    assert update(mut s, "Previous", 0, true, 1000) == "Previous"
+    s.starting = true
+    s.stopping = true
+    ready(mut s)
+    assert transcript(s).contains("Previous")
+    s.stopping = false
+    ready(mut s)
+    assert transcript(s).is_empty()
+    assert s.listening && !s.starting
+}

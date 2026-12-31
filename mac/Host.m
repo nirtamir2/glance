@@ -6,14 +6,16 @@ typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static NSPanel *panel;
 static NSTextField *original, *translation;
+static NSView *historyView;
+static CGFloat floatingOffset, primaryHeight, secondaryHeight;
 static NSView *body, *neck;
 static NSTimer *timeout;
 static NSMutableArray<NSArray *> *events;
 static NSData *payload;
-static BOOL live, finishing, bilingual, blockedShortcut;
+static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
 static NSScreen *screen;
-static EventHotKeyRef hotKey;
+static EventHotKeyRef hotKey, historyKey;
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static NSString *string(const uint8_t *b, size_t n) {
@@ -34,12 +36,19 @@ static NSTextField *label(CGFloat size, NSColor *color) {
     NSTextField *t = [NSTextField wrappingLabelWithString:@""];
     t.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
     t.textColor = color;
-    t.alignment = NSTextAlignmentCenter;
+    t.alignment = NSTextAlignmentLeft;
     t.maximumNumberOfLines = 2;
     t.lineBreakMode = NSLineBreakByWordWrapping;
     t.cell.truncatesLastVisibleLine = YES;
     t.selectable = NO;
     return t;
+}
+
+static CGFloat sampleHeight(NSTextField *field, NSString *sample) {
+    field.stringValue = sample;
+    CGFloat height = ceil([field.cell cellSizeForBounds:NSMakeRect(0,0,400,100)].height);
+    field.stringValue = @"";
+    return height;
 }
 
 static void preparePanel(void) {
@@ -65,8 +74,12 @@ static void preparePanel(void) {
     [panel.contentView addSubview:body];
     original = label(21,NSColor.whiteColor);
     translation = label(19,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
+    primaryHeight = sampleHeight(original,@"A");
+    secondaryHeight = sampleHeight(translation,@"א");
     [body addSubview:original];
     [body addSubview:translation];
+    historyView = NSView.new;
+    [body addSubview:historyView];
 }
 
 void gc_hide(void) {
@@ -76,21 +89,61 @@ void gc_hide(void) {
 }
 
 static void setLine(NSTextField *field, NSString *text) {
-    // Keep the newest words in view on long turns. Preserve composed characters.
-    if (text.length > 112) {
-        NSRange r = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(text.length-110,110)];
-        text = [text substringWithRange:r];
-        NSRange space = [text rangeOfString:@" "];
-        if (space.location < 18) text = [text substringFromIndex:space.location+1];
-        text = [@"… " stringByAppendingString:text];
-    }
-    field.baseWritingDirection = [text rangeOfCharacterFromSet:
-        [NSCharacterSet characterSetWithRange:NSMakeRange(0x590,0x70)]].location == NSNotFound ?
-        NSWritingDirectionLeftToRight : NSWritingDirectionRightToLeft;
+    BOOL rtl = [text rangeOfCharacterFromSet:
+        [NSCharacterSet characterSetWithRange:NSMakeRange(0x590,0x70)]].location != NSNotFound;
+    field.baseWritingDirection = rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+    field.alignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     field.stringValue = text;
 }
 
-static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout) {
+static CGFloat lineHeight(NSTextField *field, CGFloat width) {
+    return ceil([field.cell cellSizeForBounds:NSMakeRect(0,0,width,1000)].height);
+}
+
+// Keep complete words at the live edge, even when their glyphs are unusually wide.
+static CGFloat fitLine(NSTextField *field, NSString *text, CGFloat width) {
+    if (text.length > 180) {
+        NSRange range = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(text.length-180,180)];
+        text = [@"… " stringByAppendingString:[text substringWithRange:range]];
+    }
+    field.maximumNumberOfLines = 0;
+    CGFloat height = 0;
+    for (;;) {
+        setLine(field,text);
+        height = lineHeight(field,width);
+        if (height <= 56 || text.length <= 3) break;
+        NSRange space = [text rangeOfString:@" " options:0 range:NSMakeRange(3,text.length-3)];
+        if (space.location == NSNotFound) break;
+        text = [@"… " stringByAppendingString:[text substringFromIndex:NSMaxRange(space)]];
+    }
+    field.maximumNumberOfLines = 2;
+    return MIN(56,height);
+}
+
+static CGFloat arrangeHistory(NSArray<NSString *> *rows, CGFloat inner) {
+    historyView.subviews = @[];
+    CGFloat y = 0;
+    // Coordinates start at the bottom, so lay out newest first.
+    for (NSInteger i = rows.count-1; i >= 0; i--) {
+        if (!rows[i].length) continue;
+        BOOL he = i % 2;
+        NSTextField *row = label(he ? 16 : 18,he ? translation.textColor : NSColor.whiteColor);
+        row.maximumNumberOfLines = 3;
+        setLine(row,rows[i]);
+        CGFloat h = lineHeight(row,inner);
+        row.frame = NSMakeRect(0,y,inner,h);
+        [historyView addSubview:row];
+        y += h + (he ? 3 : 14);
+    }
+    NSTextField *heading = label(12,[NSColor colorWithWhite:0.68 alpha:1]);
+    heading.stringValue = @"Look Back   ·   Release to return to live captions";
+    heading.frame = NSMakeRect(0,y,inner,17);
+    [historyView addSubview:heading];
+    return y + 17;
+}
+
+static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, BOOL reserve,
+                   NSArray<NSString *> *history) {
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSScreen *target = screen;
     if (layout == 0) {
@@ -101,22 +154,31 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout) 
     CGFloat inset = dock ? target.safeAreaInsets.top : 0;
     CGFloat width = MIN(NSWidth(area)-32,dock ? 618 : 706);
     CGFloat inner = width - 40;
-    setLine(original,text);
-    setLine(translation,he);
+    original.hidden = translation.hidden = history != nil;
+    historyView.hidden = !history;
     original.textColor = draft ? [NSColor colorWithWhite:0.89 alpha:1] : NSColor.whiteColor;
-    CGFloat first = MIN(56,ceil([original.cell cellSizeForBounds:NSMakeRect(0,0,inner,150)].height));
-    CGFloat second = he.length ? MIN(54,ceil([translation.cell cellSizeForBounds:NSMakeRect(0,0,inner,150)].height)) : 0;
-    CGFloat h = first + second + (second ? 32 : 26);
+    CGFloat first = history ? 0 : fitLine(original,text,inner);
+    CGFloat second = he.length ? fitLine(translation,he,inner) : 0;
+    // Reserve a translation baseline before the model replies. A wrapped line
+    // grows down from the same top edge at the bottom and in floating mode.
+    if (!he.length) {
+        if (reserve) second = secondaryHeight;
+        translation.stringValue = @"";
+    }
+    CGFloat h = history ? arrangeHistory(history,inner) + 26 : first + second + (second ? 32 : 26);
+    // A single row of each language plus vertical insets and the interline gap.
+    CGFloat anchor = primaryHeight + (second ? secondaryHeight + 32 : 26);
+    floatingOffset = history ? 0 : MAX(0,h-anchor);
     CGFloat x = round(NSMidX(area) - width/2);
     CGFloat y = dock ? (inset ? NSMaxY(target.frame) - h - inset : NSMaxY(area) - h) :
-                layout == 1 ? NSMinY(area)+40 : NSMaxY(area)-h-26;
+                layout == 1 ? NSMinY(area)+MAX(12,60-floatingOffset) : NSMaxY(area)-h-26;
     if (layout == 3) {
         NSString *origin = [NSUserDefaults.standardUserDefaults stringForKey:@"FloatingOrigin"];
         NSPoint p = origin ? NSPointFromString(origin) : NSMakePoint(x, NSMinY(area)+118);
         x = MAX(NSMinX(area), MIN(p.x, NSMaxX(area)-width));
-        y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h));
+        y = MAX(NSMinY(area), MIN(p.y-floatingOffset, NSMaxY(area)-h));
     }
-    panel.ignoresMouseEvents = layout != 3;
+    panel.ignoresMouseEvents = layout != 3 || history;
     [panel setFrame:NSMakeRect(x,y,width,h+inset) display:NO];
     body.frame = NSMakeRect(0,0,width,h);
     body.layer.backgroundColor = dock ? NSColor.blackColor.CGColor : [NSColor colorWithWhite:0.055 alpha:0.94].CGColor;
@@ -126,19 +188,32 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout) 
     neck.hidden = !dock || !inset;
     CGFloat neckWidth = NSWidth(target.frame) - NSWidth(target.auxiliaryTopLeftArea) - NSWidth(target.auxiliaryTopRightArea);
     neck.frame = NSMakeRect((width-neckWidth)/2,h-1,neckWidth,inset+1);
+    historyView.frame = NSMakeRect(20,13,inner,h-26);
     original.frame = NSMakeRect(20,h-13-first,inner,first);
     translation.frame = NSMakeRect(20,13,inner,second);
     [panel orderFrontRegardless];
     [timeout invalidate];
+    if (history || starting) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
 }
 
-void gc_show(BYTES(text),BYTES(he),bool draft,uint64_t layout) {
-    @autoreleasepool { render(string(text,textLen),string(he,heLen),draft,layout); }
+void gc_show(BYTES(text),BYTES(he),bool draft,uint64_t layout,bool reserve) {
+    @autoreleasepool { render(string(text,textLen),string(he,heLen),draft,layout,reserve,nil); }
+}
+
+void gc_history(BYTES(rows),uint64_t layout) {
+    @autoreleasepool {
+        render(@"",@"",NO,layout,NO,[string(rows,rowsLen) componentsSeparatedByString:@"\n"]);
+    }
 }
 
 static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user) {
-    post(Toggle,0,nil);
+    EventHotKeyID key;
+    if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
+        || key.signature != 'Glnc') return eventNotHandledErr;
+    BOOL down = GetEventKind(event) == kEventHotKeyPressed;
+    if (key.id == 2) post(down ? LookBack : ReturnToLive,0,nil);
+    else if (down) post(Toggle,0,nil);
     return noErr;
 }
 
@@ -153,7 +228,7 @@ static GlanceDelegate *host;
 }
 - (void)windowDidMove:(NSNotification *)notification {
     if (position == 3 && panel.visible && NSEvent.pressedMouseButtons)
-        [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(panel.frame.origin) forKey:@"FloatingOrigin"];
+        [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(NSMakePoint(NSMinX(panel.frame),NSMinY(panel.frame)+floatingOffset)) forKey:@"FloatingOrigin"];
 }
 
 @end
@@ -176,7 +251,8 @@ uint64_t gc_open(void) {
         item.button.action = @selector(openControls:);
         item.button.toolTip = @"Glance · Live captions";
         item.button.image = [NSImage imageWithSystemSymbolName:@"captions.bubble" accessibilityDescription:@"Glance"];
-        InstallApplicationEventHandler(keyHandler,1,(&(EventTypeSpec){kEventClassKeyboard,kEventHotKeyPressed}),NULL,NULL);
+        EventTypeSpec keys[] = {{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
+        InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
                                              GetApplicationEventTarget(),0,&hotKey) != noErr;
         preparePanel();
@@ -185,7 +261,7 @@ uint64_t gc_open(void) {
         NSUInteger saved = [defaults integerForKey:@"Options"];
         if (![defaults boolForKey:@"Seen"]) {
             [defaults setBool:YES forKey:@"Seen"];
-            render(@"Glance is in your menu bar",blockedShortcut ? @"Choose Start Captions to listen." : @"Press ⌥⌘G to start captions.",NO,saved%10);
+            render(@"Glance is in your menu bar",blockedShortcut ? @"Choose Start Captions to listen." : @"Press ⌥⌘G to start captions.",NO,saved%10,NO,nil);
         }
         return saved;
     }
@@ -193,24 +269,33 @@ uint64_t gc_open(void) {
 
 uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
 
-void gc_status(bool recording, bool stopping, uint64_t layout, uint64_t lang, bool showHe, uint64_t count) {
+void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showHe, uint64_t count) {
     @autoreleasepool {
-        if (live != recording) {
+        BOOL changed = starting != preparing || live != recording;
+        starting = preparing;
+        live = recording;
+        if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
-            if (recording) render(@"Listening to system audio…", @"",NO,layout);
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
+            if (preparing || recording) render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,NO,nil);
+            if (recording) {
+                if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
+                                        GetApplicationEventTarget(),0,&historyKey) != noErr) historyKey = NULL;
+            } else if (historyKey) {
+                UnregisterEventHotKey(historyKey);
+                historyKey = NULL;
+            }
         }
         if (finishing != stopping && stopping) gc_hide();
         if (position != layout || language != lang || bilingual != showHe)
             [NSUserDefaults.standardUserDefaults setInteger:layout+10*lang+(showHe ? 0 : 100) forKey:@"Options"];
-        live = recording;
         finishing = stopping;
         bilingual = showHe;
         position = layout;
         language = lang;
         lineCount = count;
-        updateControls(live, finishing, !blockedShortcut, position, language, bilingual, lineCount);
+        updateControls(live, starting, finishing, !blockedShortcut, historyKey != NULL, position, language, bilingual, lineCount);
     }
 }
 

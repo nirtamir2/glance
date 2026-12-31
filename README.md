@@ -3,7 +3,7 @@
 
 <p align="center">Live English and Hebrew captions for the audio playing on your Mac.<br>Optionally translate spoken English into Hebrew, entirely on device.</p>
 
-<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip">Download for Mac</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
 ![Glance displaying English and Hebrew captions below a MacBook notch](site/social.png)
 
@@ -15,7 +15,8 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The ap
 2. Open Glance and click the captions bubble in the menu bar. Choose **Preview** to try the layout without starting audio capture.
 3. Choose **English**, **Hebrew**, or **Auto · EN + HE**. The Hebrew translation switch applies to English speech. You can change the spoken language while stopped.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
-5. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. Clear removes the text from memory. Quit with the power button.
+5. **Missed a word?** Hold **⌥⌘B** or press and hold **Look Back** in the menu bar to see the last three completed captions. Listening continues. Release to return to live captions. The shortcut is registered only while listening.
+6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. Clear removes the text from memory. Quit with the power button.
 
 If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
@@ -27,7 +28,7 @@ If you see no captions, check System Settings → Privacy & Security → Screen 
 
 ### Privacy and limitations
 
-Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the current transcript in memory until you clear it, start another session or quit. Only your preferences persist automatically. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
+Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Only your preferences persist automatically. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Translation waits for a repeated phrase or a final transcript, so it can lag behind the English. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
@@ -48,7 +49,9 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 [Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay and [menu controls](mac/Controls.m). The [Core Audio tap](mac/Audio.m) feeds a bounded ring buffer, then a worker resamples to mono at 16 kHz. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the INT8 OPUS-MT English-to-Hebrew model on a separate queue.
 
-The interactive [landing page](site) is static HTML, CSS, SVG and JavaScript. Its captions are sample text. It does not access audio.
+The interactive [landing page](site) plays a nine-second [synthetic voice sample](site/demo.mp3) on request. The captions are an edited replay of Glance's recognition and translation output. The page never accesses your microphone or system audio.
+
+Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## License
 

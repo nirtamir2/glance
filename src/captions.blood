@@ -13,14 +13,24 @@ priv struct Session {
     current: Line = Line {}
     previous: str = ""
     requested: str = ""
+    shown: str = ""
     serial: u64 = 0
     last_request: u64 = 0
     listening: bool = false
+    starting: bool = false
+    reviewing: bool = false
+    previewing: bool = false
     stopping: bool = false
     translate: bool = true
     position: u64 = 0
     language: u64 = 0
     visible: bool = false
+}
+
+// A number changing from 5 to 50 is a correction, not a new word.
+priv fn still_matches(text: str, prefix: str) -> bool {
+    if prefix.is_empty() || text == prefix { return true }
+    text.starts_with(std.text.join([prefix.clone(), ""], " "))
 }
 
 // Don't send the unstable tail (e.g. the second digit of a number) to OPUS.
@@ -40,8 +50,20 @@ priv fn update(mut s: Session, text: str, language: u64, final_line: bool, now: 
     if s.previous.is_empty() {
         s.current = Line { source: language }
         s.requested = ""
+        s.shown = ""
         s.last_request = 0
     }
+    // Invalidate what's on screen and what's in flight independently. The
+    // scheduler may be throttled, or a newer request may still be running.
+    if language != 0 || !still_matches(text, s.shown) {
+        s.current.hebrew = ""
+        s.shown = ""
+    }
+    if language != 0 || !still_matches(text, s.requested) {
+        s.current.id = 0
+        s.requested = ""
+    }
+    s.current.source = language
     s.current.text = text.clone()
     let candidate = if final_line { text.clone() } else { repeated_prefix(s.previous, text) }
     s.previous = if final_line { "" } else { text.clone() }
@@ -63,7 +85,10 @@ priv fn update(mut s: Session, text: str, language: u64, final_line: bool, now: 
 
 priv fn translated(mut s: Session, id: u64, result: str) {
     if id == 0 { return }
-    if s.current.id == id { s.current.hebrew = result.clone() }
+    if s.current.id == id {
+        s.current.hebrew = result.clone()
+        s.shown = s.requested.clone()
+    }
     let i = s.lines.len()
     while i > 0 {
         i -= 1
@@ -90,6 +115,28 @@ priv fn reset(mut s: Session) {
     s.lines = []
     s.current = Line {}
     s.requested = ""
+    s.shown = ""
     s.previous = ""
     s.visible = false
+    s.reviewing = false
+    s.previewing = false
+}
+
+priv fn ready(mut s: Session) {
+    if !s.starting || s.stopping { return }
+    reset(mut s)
+    s.starting = false
+    s.listening = true
+}
+
+// A snapshot of committed captions. New drafts continue in the background.
+priv fn history(s: Session) -> str {
+    let rows: Vec<str> = []
+    let i = if s.lines.len() > 3 { s.lines.len() - 3 } else { 0 }
+    while i < s.lines.len() {
+        rows.push(s.lines[i].text.clone())
+        rows.push(if s.translate { s.lines[i].hebrew.clone() } else { "" })
+        i += 1
+    }
+    std.text.join(rows, "\n")
 }

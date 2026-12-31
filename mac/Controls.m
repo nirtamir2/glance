@@ -31,8 +31,26 @@ static NSColor *rgb(unsigned c) {
 @end
 
 static NSPopover *popover;
+// NSButton's normal tracking loop blocks delivery of queued caption events
+// until mouse-up. Let the app keep processing speech for the entire hold.
+@interface HistoryButton : NSButton
+@end
+
+@implementation HistoryButton
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    [self highlight:YES];
+    post(LookBack,0,nil);
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self highlight:NO];
+    post(ReturnToLive,0,nil);
+}
+@end
+
 @interface Controls : NSViewController
 @property NSButton *start, *sample, *clipButton, *save, *clear;
+@property HistoryButton *history;
 @property NSTextField *note;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages;
@@ -71,7 +89,7 @@ static NSPopover *popover;
     [self.view addSubview:v];
 }
 - (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,334,370)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,334,410)];
     self.view.wantsLayer = YES;
     self.view.layer.backgroundColor = rgb(0x18191e).CGColor;
     self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -93,10 +111,11 @@ static NSPopover *popover;
     _sample = [self button:@" Preview" symbol:@"eye" frame:NSMakeRect(239,229,84,26) action:Preview];
     _sample.contentTintColor = rgb(0xbab4ff);
     _placements = NSMutableArray.array;
+    const NSUInteger order[] = {0,2,1,3};
     for (NSUInteger i=0; i<4; i++) {
         LayoutChoice *b = [LayoutChoice new];
-        b.location = i;
-        b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][i];
+        b.location = order[i];
+        b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
         b.tag = Position;
         b.target = self;
         b.action = @selector(act:);
@@ -123,6 +142,18 @@ static NSPopover *popover;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Translate to Hebrew"];
     [self.view addSubview:_translate];
+    for (NSView *v in self.view.subviews) [v setFrameOrigin:NSMakePoint(NSMinX(v.frame),NSMinY(v.frame)+40)];
+    _history = [[HistoryButton alloc] initWithFrame:NSMakeRect(16,60,302,28)];
+    _history.bordered = NO;
+    _history.image = [NSImage imageWithSystemSymbolName:@"clock.arrow.circlepath" accessibilityDescription:nil];
+    _history.imagePosition = NSImageLeft;
+    _history.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _history.contentTintColor = rgb(0xc3bcff);
+    _history.wantsLayer = YES;
+    _history.layer.backgroundColor = rgb(0x25252f).CGColor;
+    _history.layer.cornerRadius = 6;
+    _history.toolTip = @"Hold to read the last three completed captions during a conversation.";
+    [self.view addSubview:_history];
     [self divider:52];
     _clipButton = [self button:@" Copy" symbol:@"doc.on.doc" frame:NSMakeRect(11,11,76,30) action:CopyText];
     _save = [self button:@" Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(89,11,85,30) action:SaveText];
@@ -133,7 +164,7 @@ static NSPopover *popover;
     if (kind == Quit) { gc_stop(); [NSApp terminate:nil]; return; }
     NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location :
                      kind == Language ? _languages.indexOfSelectedItem : 0;
-    if (kind == Toggle || kind == SaveText || kind == Preview || kind == Position)
+    if (kind == Toggle || kind == SaveText)
         [popover performClose:nil];
     post(kind,arg,nil);
 }
@@ -156,19 +187,23 @@ void showControls(NSButton *anchor) {
     else [popover showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMinY];
 }
 
-void updateControls(BOOL live, BOOL finishing, BOOL hasShortcut, NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count) {
-    controls.start.title = [NSString stringWithFormat:@"  %@%@",finishing ? @"Finishing…" : live ? @"Stop captions" : @"Start captions",hasShortcut ? @"      ⌥⌘G" : @""];
+void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count) {
+    NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop captions" : @"Start captions";
+    controls.start.title = [NSString stringWithFormat:@"  %@%@",title,hasShortcut ? @"      ⌥⌘G" : @""];
     controls.start.layer.backgroundColor = rgb(live ? 0x764347 : 0x6761c5).CGColor;
-    [controls.start setAccessibilityLabel:live ? @"Stop captions" : @"Start captions"];
-    controls.note.stringValue = live ? @"Listening · System audio" : (count ? @"Stopped · Transcript in memory" : @"System audio · On device");
+    [controls.start setAccessibilityLabel:title];
+    controls.note.stringValue = finishing ? @"Finishing…" : starting ? @"Starting…" : live ? @"Listening · System audio" : (count ? @"Stopped · Transcript in memory" : @"System audio · On device");
+    controls.history.title = live && !hasHistoryKey ? @"  Hold to Look Back" : @"  Hold to Look Back      ⌥⌘B";
+    controls.history.enabled = live && !finishing && count > 0;
     controls.start.enabled = !finishing;
-    controls.sample.enabled = !live;
+    controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) b.state = b.location == pos;
-    controls.languages.enabled = !live;
+    controls.languages.enabled = !live && !starting;
     controls.languages.toolTip = live ? @"Stop captions to change language" : nil;
     [controls.languages selectItemAtIndex:lang];
-    controls.translate.state = translate;
+    controls.translate.state = translate && lang != 1;
     controls.translate.enabled = lang != 1;
     controls.clipButton.enabled = controls.save.enabled = count > 0;
-    controls.clear.enabled = count > 0 && !live;
+    controls.clear.enabled = count > 0 && !live && !starting;
 }

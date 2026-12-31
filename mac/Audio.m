@@ -126,6 +126,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Unable to load the speech models in Glance.app."]; return; }
             OSStatus status = [self connect];
+            if (!status) post(AudioReady,0,nil);
             if (status) [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)status]];
         });
     });

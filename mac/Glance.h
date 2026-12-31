@@ -4,7 +4,8 @@
 // Event kinds mirror src/main.blood. Only this bridge crosses the Blood ABI.
 typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
-    Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed
+    Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
+    AudioReady, LookBack, ReturnToLive
 };
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
@@ -22,4 +23,5 @@ int smokeTest(NSString *path, NSUInteger language);
 
 void prepareControls(void);
 void showControls(NSButton *anchor);
-void updateControls(BOOL live, BOOL finishing, BOOL hasShortcut, NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count);
+void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count);
