@@ -272,6 +272,11 @@ int main() {
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
         NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
         NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
+        NSSize idleSize = controls.menuSize;
+        CGFloat topInset = idleSize.height - NSMaxY(controls.start.frame);
+        NSCAssert(controls.history.hidden && controls.clipButton.hidden && controls.summary.hidden,@"Compact idle menu");
+        NSCAssert(controls.placements.firstObject.state && controls.start.accessibilityHelp.length,
+                  @"Selected placement and capture status available");
         snap(controls.view,@"build/controls.png");
         events = NSMutableArray.array;
         NSCAssert(!controls.clear.enabled && !controls.history.enabled, @"Unavailable actions");
@@ -285,6 +290,8 @@ int main() {
         [controls cancelClear];
         confirmCopy();
         NSCAssert([controls.clipButton.title isEqual:@"Copied"], @"Copy feedback");
+        NSCAssert(controls.history.hidden && !controls.clear.hidden && controls.menuSize.height > idleSize.height,
+                  @"Stopped sessions retain transcript actions");
         snap(controls.view,@"build/stopped.png");
         [controls.feedbackTimer fire];
         NSCAssert([controls.clipButton.title isEqual:@"Copy"], @"Restored copy label");
@@ -292,8 +299,12 @@ int main() {
         [controls act:controls.clear];
         NSCAssert(events.count == 1 && [events[0][0] integerValue] == Clear, @"Confirmed clear");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,0,YES);
+        NSSize liveSize = controls.menuSize;
+        NSCAssert(!controls.history.hidden && !controls.clipButton.hidden &&
+                  liveSize.height - NSMaxY(controls.start.frame) == topInset,@"Live controls expand below settings");
         NSCAssert(controls.history.enabled && !controls.clipButton.enabled,@"Freeze the first draft without exporting it");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,YES);
+        NSCAssert(NSEqualSizes(liveSize,controls.menuSize),@"First caption keeps the controls in place");
         [controls act:controls.history];
         NSCAssert([events.lastObject[0] integerValue] == LookBack, @"Peek");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,CanPause|Paused|CanRewind|CanAdvance);
@@ -307,6 +318,9 @@ int main() {
         NSCAssert([events.lastObject[0] integerValue] == ReturnToLive, @"Resume");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,CanPause|CanRewind);
         snap(controls.view,@"build/live.png");
+        updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
+        NSCAssert(NSEqualSizes(idleSize,controls.menuSize) && NSEqualSizes(idleSize,popover.contentSize),
+                  @"Empty sessions return to the original size");
         p.contentView = nil;
         preparePanel();
         [choice chooseSource:@"es"];

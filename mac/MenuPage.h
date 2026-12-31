@@ -12,7 +12,7 @@
 - (void)makeView:(CGFloat)height;
 - (NSTextField *)text:(NSString *)label frame:(NSRect)frame size:(CGFloat)size color:(unsigned)c;
 - (MenuAction *)button:(NSString *)text symbol:(NSString *)symbol frame:(NSRect)frame action:(Action)action;
-- (void)divider:(CGFloat)y;
+- (NSBox *)divider:(CGFloat)y;
 - (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes spoken:(BOOL)spoken;
 @end
 

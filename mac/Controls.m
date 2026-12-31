@@ -15,8 +15,59 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
     return @{NSFontAttributeName:[NSFont systemFontOfSize:size weight:weight], NSForegroundColorAttributeName:ink};
 }
 
-// Let AppKit own focus, activation and accessibility. Match the two shortcut
-// rows without embedding spacing or keyboard glyphs in their spoken labels.
+static void drawSymbol(NSString *name, NSColor *ink, NSRect box) {
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPaletteColors:@[ink]];
+    NSImage *image = [[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]
+                     imageWithSymbolConfiguration:config];
+    CGFloat scale = NSWidth(box) / MAX(1,MAX(image.size.width,image.size.height));
+    NSSize fit = NSMakeSize(image.size.width*scale,image.size.height*scale);
+    [image drawInRect:NSMakeRect(NSMidX(box)-fit.width/2,NSMidY(box)-fit.height/2,fit.width,fit.height)];
+}
+
+// The whole capsule is one focusable action, including its status and shortcut.
+@interface CaptureButton : MenuAction
+@property(copy) NSString *statusText;
+@end
+
+@implementation CaptureButton
+- (BOOL)isFlipped { return YES; }
+- (NSString *)accessibilityHelp { return self.toolTip ?: _statusText; }
+- (void)drawRect:(NSRect)dirty {
+    CGFloat mid = NSMidY(self.bounds), right = NSMaxX(self.bounds)-31;
+    NSBezierPath *pill = roundBox(NSInsetRect(self.bounds,.5,.5),mid);
+    BOOL hot = self.enabled && self.hovered;
+    [rgb(self.highlighted ? 0x1e1e26 : hot ? 0x0d0d11 : 0x030305) setFill];
+    [pill fill];
+    [rgb(hot ? 0x555560 : 0x34343a) setStroke];
+    [pill stroke];
+
+    // Use a fixed waveform so it never implies that the microphone is active.
+    const CGFloat bars[] = {5,13,23,11,18,9,4};
+    for (NSUInteger i=0; i<7; i++) {
+        [rgb(i<3 ? 0xd2ceff : 0xa59cff) setFill];
+        [roundBox(NSMakeRect(19+5*i,mid-bars[i]/2,3,bars[i]),1.5) fill];
+    }
+    NSColor *accent = rgb(!self.enabled ? 0x71717e : self.active ? 0xffa59f : 0xbdb6ff);
+    [(self.highlighted ? [accent shadowWithLevel:.2] : accent) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(right-20,mid-20,40,40)] fill];
+    BOOL play = [self.symbol isEqual:@"play.fill"];
+    drawSymbol(self.symbol,rgb(0x19172a),NSMakeRect(right-(play ? 7 : 8),mid-8,16,16));
+
+    NSDictionary *title = typeStyle(14,NSFontWeightSemibold,rgb(self.enabled ? 0xf7f7fa : 0xaaaab5));
+    NSDictionary *detail = typeStyle(11.5,NSFontWeightRegular,rgb(self.active ? 0xbdb6ff : 0xb2b2be));
+    [self.title drawAtPoint:NSMakePoint(65,mid-18) withAttributes:title];
+    NSRect line = NSMakeRect(65,mid+2,right-65-30,17);
+    [_statusText drawWithRect:line options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine
+                   attributes:detail];
+    if (self.shortcut.length) {
+        NSDictionary *keys = typeStyle(12,NSFontWeightMedium,rgb(0xaaaab5));
+        CGFloat x = NSMaxX(line)-ceil([self.shortcut sizeWithAttributes:keys].width);
+        CGFloat y = 65+[_statusText sizeWithAttributes:detail].width+6 > x ? mid-17 : mid-7;
+        [self.shortcut drawAtPoint:NSMakePoint(x,y) withAttributes:keys];
+    }
+}
+@end
+
 @implementation MenuAction
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -38,7 +89,7 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
     NSColor *ink = rgb(!self.enabled ? 0x8c8d9a : primary ? 0x151426 :
         _danger ? 0xffaaa8 : history || self.tag == Preview ? 0xc4bfff : 0xe0e0e8);
     NSColor *fill = primary ? rgb(_active ? 0xffb3aa : 0xb9b3ff) :
-        (history || nav) ? rgb(0x25252e) : _danger ? rgb(0x3c272b) : NSColor.clearColor;
+        (history || nav) ? rgb(0x29292f) : _danger ? rgb(0x3c272b) : NSColor.clearColor;
     NSBezierPath *base = roundBox(self.bounds,primary ? 10 : 7);
     [fill setFill];
     [base fill];
@@ -50,25 +101,13 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
     NSDictionary *style = typeStyle(primary ? 14 : 12, primary ? NSFontWeightSemibold : NSFontWeightMedium,ink);
     NSSize text = [self.title sizeWithAttributes:style];
     CGFloat x = row ? 13 : round((NSWidth(self.bounds)-size-(self.title.length ? text.width+6 : 0))/2);
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPaletteColors:@[ink]];
-    NSImage *image = [[NSImage imageWithSystemSymbolName:_symbol accessibilityDescription:nil]
-                     imageWithSymbolConfiguration:config];
-    CGFloat scale = size / MAX(1,MAX(image.size.width,image.size.height));
-    NSSize fit = NSMakeSize(image.size.width*scale,image.size.height*scale);
-    [image drawInRect:NSMakeRect(x+(size-fit.width)/2,mid-fit.height/2,fit.width,fit.height)];
+    drawSymbol(_symbol,ink,NSMakeRect(x,mid-size/2,size,size));
     [self.title drawAtPoint:NSMakePoint(x+size+(row ? 10 : 6),round(mid-text.height/2)) withAttributes:style];
     if (_shortcut.length) {
-        CGFloat right = NSWidth(self.bounds)-10;
-        for (NSInteger i=_shortcut.length-1; i>=0; i--) {
-            NSString *key = [_shortcut substringWithRange:NSMakeRange(i,1)];
-            NSRect box = NSMakeRect(right-19,mid-10,19,20);
-            [[ink colorWithAlphaComponent:primary ? 0.11 : 0.09] setFill];
-            [roundBox(box,4) fill];
-            NSDictionary *small = typeStyle(11,NSFontWeightMedium,ink);
-            NSSize bounds = [key sizeWithAttributes:small];
-            [key drawAtPoint:NSMakePoint(round(NSMidX(box)-bounds.width/2),round(mid-bounds.height/2)) withAttributes:small];
-            right -= 22;
-        }
+        NSDictionary *keys = typeStyle(12,NSFontWeightMedium,ink);
+        CGFloat right = NSWidth(self.bounds)-13;
+        [_shortcut drawAtPoint:NSMakePoint(right-ceil([_shortcut sizeWithAttributes:keys].width),mid-7)
+                withAttributes:keys];
     }
 }
 @end
@@ -81,46 +120,53 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 - (BOOL)isFlipped { return NO; }
 - (void)drawRect:(NSRect)dirty {
     BOOL on = self.state == NSControlStateValueOn;
-    NSBezierPath *base = roundBox(NSInsetRect(self.bounds,.5,.5),10);
-    [rgb(on ? 0x2c293f : self.hovered ? 0x26262d : 0x1d1e24) setFill];
-    [base fill];
-    [rgb(on ? 0xa79efc : self.hovered ? 0x505057 : 0x303139) setStroke];
-    [base stroke];
-    CGFloat mid = NSMidX(self.bounds);
-    NSRect monitor = NSMakeRect(mid-22,29,44,27);
-    [NSGraphicsContext saveGraphicsState];
-    [roundBox(monitor,5) addClip];
-    NSGradient *sky = [[NSGradient alloc] initWithStartingColor:rgb(on ? 0xb9b2ff : 0x858599)
-                                                   endingColor:rgb(on ? 0x514984 : 0x434455)];
-    [sky drawInRect:monitor angle:90];
-    for (NSInteger i=0; i<2; i++) {
-        NSBezierPath *ridge = NSBezierPath.bezierPath;
-        [ridge moveToPoint:NSMakePoint(mid-22,29)];
-        [ridge lineToPoint:NSMakePoint(mid-22,45-6*i)];
-        [ridge lineToPoint:NSMakePoint(mid+6-13*i,35-4*i)];
-        [ridge lineToPoint:NSMakePoint(mid+22,48-8*i)];
-        [ridge lineToPoint:NSMakePoint(mid+22,29)];
-        [rgb(i ? 0x28283b : (on ? 0x655c97 : 0x555568)) setFill];
-        [ridge fill];
+    NSRect screen = NSMakeRect(3,25,68,45);
+    NSBezierPath *bezel = roundBox(screen,8);
+    if (on || self.hovered) {
+        [rgb(on ? 0xbfb7ff : 0x73737e) setStroke];
+        NSBezierPath *ring = roundBox(NSInsetRect(screen,-2,-2),10);
+        ring.lineWidth = on ? 2 : 1;
+        [ring stroke];
     }
-    CGFloat y[] = {47,31,43,37};
-    CGFloat x = mid - (self.location == 3 ? 6 : 12);
+    [NSGraphicsContext saveGraphicsState];
+    [bezel addClip];
+    // Draw the same wallpaper behind every position so only the caption moves.
+    NSGradient *sky = [[NSGradient alloc] initWithStartingColor:rgb(on ? 0x6a5dd1 : 0x565875)
+                                                   endingColor:rgb(on ? 0xe2dfff : 0xb8b9ce)];
+    [sky drawInRect:screen angle:65];
+    for (int i=0; i<2; i++) {
+        NSBezierPath *ridge = NSBezierPath.bezierPath;
+        [ridge moveToPoint:NSMakePoint(3,25)];
+        [ridge lineToPoint:NSMakePoint(3,56-13*i)];
+        [ridge curveToPoint:NSMakePoint(71,63-15*i)
+              controlPoint1:NSMakePoint(31,50-14*i) controlPoint2:NSMakePoint(40,22+13*i)];
+        [ridge lineToPoint:NSMakePoint(71,25)];
+        NSGradient *shade = [[NSGradient alloc] initWithStartingColor:rgb(on ? 0x363088 : 0x343448)
+                                                         endingColor:rgb(on ? 0xa997ff : 0x898ba9)];
+        [shade drawInBezierPath:ridge angle:i ? 200 : 15];
+    }
+    const CGFloat y[] = {56,29,54,41};
+    CGFloat x = _location == 3 ? 35 : 19;
+    CGFloat width = _location == 3 ? 30 : 36;
     [NSColor.blackColor setFill];
-    [roundBox(NSMakeRect(x,y[_location],24,_location ? 7 : 13),3) fill];
-    [rgb(0xe2dfff) setFill];
-    [roundBox(NSMakeRect(x+4,y[_location]+3,16,1.5),.75) fill];
+    [roundBox(NSMakeRect(x,y[_location],width,_location ? 11 : 20),5) fill];
+    [rgb(0xf1efff) setFill];
+    [roundBox(NSMakeRect(x+7,y[_location]+5,width-14,1.5),.75) fill];
+    if (self.highlighted) { [[NSColor colorWithWhite:0 alpha:.23] setFill]; [bezel fill]; }
     [NSGraphicsContext restoreGraphicsState];
-    NSDictionary *attrs = typeStyle(11,NSFontWeightMedium,rgb(on ? 0xe3deff : 0xbfc0cc));
-    [self.title drawAtPoint:NSMakePoint(round(mid-[self.title sizeWithAttributes:attrs].width/2),8) withAttributes:attrs];
-    if (self.highlighted) { [[NSColor colorWithWhite:1 alpha:0.1] setFill]; [base fill]; }
+    NSDictionary *attrs = typeStyle(11.5,on ? NSFontWeightSemibold : NSFontWeightMedium,rgb(on ? 0xccc5ff : 0xbfbfc9));
+    [self.title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-[self.title sizeWithAttributes:attrs].width/2),2)
+             withAttributes:attrs];
 }
 @end
 
 static NSPopover *popover;
 @interface Controls : MenuPage
-@property MenuAction *start, *sample, *clipButton, *save, *clear;
+@property CaptureButton *start;
+@property MenuAction *sample, *clipButton, *save, *clear;
 @property MenuAction *history, *previous, *next;
-@property NSTextField *note, *summary, *translationLabel;
+@property NSTextField *summary, *translationLabel;
+@property NSBox *transcriptDivider;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages, *targets;
 @property LanguageDownload *download;
@@ -153,12 +199,13 @@ static NSPopover *popover;
     [self.view addSubview:b];
     return b;
 }
-- (void)divider:(CGFloat)y {
+- (NSBox *)divider:(CGFloat)y {
     NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(18,y,318,1)];
     box.boxType = NSBoxCustom;
     box.borderWidth = 0;
-    box.fillColor = rgb(0x2b2b32);
+    box.fillColor = rgb(0x303034);
     [self.view addSubview:box];
+    return box;
 }
 - (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes spoken:(BOOL)spoken {
     [menu removeAllItems];
@@ -179,28 +226,75 @@ static NSPopover *popover;
     self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,354,height)];
     _menuSize = self.view.frame.size;
     self.view.wantsLayer = YES;
-    self.view.layer.backgroundColor = rgb(0x15151a).CGColor;
+    self.view.layer.backgroundColor = rgb(0x1a1a1e).CGColor;
     self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 }
 @end
 
 @implementation Controls
+- (NSTextField *)setting:(NSString *)label symbol:(NSString *)name y:(CGFloat)y {
+    NSImageView *image = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]];
+    image.contentTintColor = rgb(0xb2b2bf);
+    image.frame = NSMakeRect(17,y,19,19);
+    [self.view addSubview:image];
+    NSTextField *field = [self text:label frame:NSMakeRect(42,y,116,18) size:13 color:0xe8e8ef];
+    field.font = [NSFont systemFontOfSize:13];
+    return field;
+}
+
 - (void)loadView {
-    [self makeView:497];
+    [self makeView:376];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,440,42,42);
+    icon.frame = NSMakeRect(15,332,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(63,461,125,19) size:15 color:0xf3f3f6];
-    _note = [self text:@"" frame:NSMakeRect(63,443,235,16) size:11 color:0xadadba];
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,445,32,32) action:Quit];
-    quit.toolTip = @"Quit Glance";
-    [quit setAccessibilityLabel:quit.toolTip];
-    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,385,318,42) action:Toggle];
-    [self text:@"Placement" frame:NSMakeRect(16,347,140,18) size:13 color:0xe1e2e9];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(165,342,88,28) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,339,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,333,85,30) action:SuggestReply];
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,342,86,28) action:Preview];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,332,32,32) action:Quit];
+    quit.toolTip = @"Quit Glance";
+    [quit setAccessibilityLabel:quit.toolTip];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,258,322,64)];
+    _start.title = @"Start captions";
+    _start.symbol = @"play.fill";
+    _start.target = self;
+    _start.action = @selector(act:);
+    _start.tag = Toggle;
+    _start.bordered = NO;
+    [self.view addSubview:_start];
+    [self setting:@"Spoken language" symbol:@"captions.bubble" y:220];
+    _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:182];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,215,179,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,177,154,28)];
+    for (NSPopUpButton *menu in @[_languages,_targets]) {
+        menu.tag = Language;
+        menu.target = self;
+        menu.action = @selector(act:);
+        menu.font = [NSFont systemFontOfSize:13];
+        menu.bordered = NO;
+        menu.alignment = NSTextAlignmentRight;
+        menu.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [self.view addSubview:menu];
+    }
+    [_languages setAccessibilityLabel:@"Spoken language"];
+    [_targets setAccessibilityLabel:@"Translation language"];
+    [self fillMenu:_languages codes:speechCodes() spoken:YES];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,178,40,25)];
+    _translate.controlSize = NSControlSizeSmall;
+    _translate.tag = Translate;
+    _translate.target = self;
+    _translate.action = @selector(act:);
+    [_translate setAccessibilityLabel:@"Show translation"];
+    [self.view addSubview:_translate];
+
+    _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(15,137,150,30) action:Language];
+    _manage.action = @selector(manageDownloads:);
+    _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(183,137,159,30) action:Language];
+    _transfer.action = @selector(transfer:);
+
+    [self divider:132];
+    [self text:@"Placement" frame:NSMakeRect(16,96,140,18) size:13 color:0xe8e8ef];
+    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,91,86,28) action:Preview];
     _placements = NSMutableArray.array;
     const NSUInteger order[] = {0,2,1,3};
     for (NSUInteger i=0; i<4; i++) {
@@ -212,51 +306,50 @@ static NSPopover *popover;
         b.target = self;
         b.action = @selector(act:);
         b.bordered = NO;
-        b.frame = NSMakeRect(18+81*i,270,75,67);
+        b.frame = NSMakeRect(17+82*i,13,74,74);
         [b setAccessibilityLabel:b.title];
         [b setAccessibilityRole:NSAccessibilityRadioButtonRole];
         [self.view addSubview:b];
         [_placements addObject:b];
     }
-    [self divider:253];
-    [self text:@"Spoken language" frame:NSMakeRect(16,219,132,18) size:13 color:0xe1e2e9];
-    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,180,94,18) size:13 color:0xe1e2e9];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,214,194,28)];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,175,144,28)];
-    for (NSPopUpButton *menu in @[_languages,_targets]) {
-        menu.tag = Language;
-        menu.target = self;
-        menu.action = @selector(act:);
-        menu.font = [NSFont systemFontOfSize:12];
-        [self.view addSubview:menu];
-    }
-    [_languages setAccessibilityLabel:@"Spoken language"];
-    [_targets setAccessibilityLabel:@"Translation language"];
-    [self fillMenu:_languages codes:speechCodes() spoken:YES];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,177,40,25)];
-    _translate.controlSize = NSControlSizeSmall;
-    _translate.tag = Translate;
-    _translate.target = self;
-    _translate.action = @selector(act:);
-    [_translate setAccessibilityLabel:@"Show translation"];
-    [self.view addSubview:_translate];
-    _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(9,139,148,28) action:Language];
-    _manage.action = @selector(manageDownloads:);
-    _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(189,139,152,28) action:Language];
-    _transfer.action = @selector(transfer:);
-    _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
+    _transcriptDivider = [self divider:0];
+    // Keep settings pinned to the top as rows appear below the divider.
+    for (NSView *view in self.view.subviews) view.autoresizingMask = NSViewMinYMargin;
+
+    _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,88,36,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
     [_previous setAccessibilityLabel:_previous.toolTip];
-    _history = [self button:@"Pause reading" symbol:@"pause.fill" frame:NSMakeRect(59,96,236,35) action:LookBack];
-    _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,96,36,35) action:NextCaption];
+    _history = [self button:@"Pause reading" symbol:@"pause.fill" frame:NSMakeRect(59,88,236,35) action:LookBack];
+    _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,88,36,35) action:NextCaption];
     _next.toolTip = @"Next phrase";
     [_next setAccessibilityLabel:_next.toolTip];
-    [self divider:79];
-    _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
-    _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
-    _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
-    _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+    _summary = [self text:@"" frame:NSMakeRect(16,50,322,17) size:11.5 color:0xadadba];
+    _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(8,10,84,30) action:CopyText];
+    _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(101,10,82,30) action:SaveText];
+    _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(258,10,86,30) action:Clear];
+    [self updateFooterForLive:NO count:0];
 }
+
+- (NSSize)menuSize {
+    NSSize size = super.menuSize;
+    if (!_summary.hidden) size.height += 83;
+    if (!_history.hidden) size.height += 52;
+    return size;
+}
+
+// Reserve export space as soon as listening starts. The first caption and
+// subsequent partial results must never move a control under the pointer.
+- (void)updateFooterForLive:(BOOL)live count:(NSUInteger)count {
+    BOOL empty = !live && !count;
+    if (_history.hidden == !live && _summary.hidden == empty) return;
+    _history.hidden = _previous.hidden = _next.hidden = !live;
+    _summary.hidden = _transcriptDivider.hidden = empty;
+    _clipButton.hidden = _save.hidden = _clear.hidden = empty;
+    NSSize size = self.menuSize;
+    [self.view setFrameSize:size];
+    if (popover.contentViewController == self) popover.contentSize = size;
+}
+
 - (void)showChoice {
     LanguageChoice *choice = LanguageChoice.current;
     if (![_menuSource isEqual:choice.source]) {
@@ -266,8 +359,11 @@ static NSPopover *popover;
     }
     [_targets selectItemAtIndex:[_targets indexOfItemWithRepresentedObject:choice.target]];
     _translate.state = choice.enabled;
-    _translationLabel.textColor = rgb(choice.enabled ? 0xe1e2e9 : 0xadadba);
-    _targets.toolTip = _targets.enabled ? targetNames()[choice.target] : @"Stop captions to change the translation language.";
+    _translationLabel.textColor = rgb(choice.enabled ? 0xe8e8ef : 0xadadba);
+    _languages.toolTip = [NSString stringWithFormat:@"%@ · %@",speechName(choice.source),
+        _languages.enabled ? @"Type a language name in the menu" : @"Stop captions to change languages"];
+    _targets.toolTip = _targets.enabled ? targetNames()[choice.target] :
+        [targetNames()[choice.target] stringByAppendingString:@" · Stop captions to change languages"];
 }
 
 - (void)refreshDownload {
@@ -289,17 +385,17 @@ static NSPopover *popover;
         _start.active = NO;
         _start.title = ready ? @"Start captions" : _download ? @"Cancel download" :
             _downloadError ? @"Retry download" : [@"Download · " stringByAppendingString:packSize(downloadBytes(choice.packs))];
-        _start.symbol = ready ? @"waveform" : _download ? @"xmark.circle" : @"arrow.down.circle";
+        _start.symbol = ready ? @"play.fill" : _download ? @"xmark.circle" : @"arrow.down.circle";
         _start.shortcut = ready ? _idleShortcut : @"";
-        _start.needsDisplay = YES;
     }
-    _note.toolTip = _downloadError;
+    _start.toolTip = _downloadError;
     BOOL pivot = choice.enabled && (translationRoute(choice.source,choice.target).count == 2 ||
         ([choice.source isEqual:@"auto"] && translationRoute(@"he",choice.target).count == 2));
-    _note.stringValue = _download ? _download.status : _downloadError ?
-        (ready ? @"Translation failed · Captions available" : @"Download failed · Hover for details") :
+    _start.statusText = _download ? _download.status : _downloadError ?
+        (ready ? @"Translation failed · Captions ready" : @"Download failed · Hover for details") :
         !ready ? @"Download once to use offline" : missingTranslation ? @"Translation needs a download" :
         pivot && _languages.enabled ? @"On device · Via English" : _idleNote;
+    _start.needsDisplay = YES;
 }
 
 - (void)cancelDownload {
@@ -481,16 +577,14 @@ void showControls(NSButton *anchor) {
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review) {
     NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop captions" : @"Start captions";
-    controls.start.symbol = live || starting ? @"stop.fill" : @"waveform";
+    controls.start.symbol = live || starting ? @"stop.fill" : @"play.fill";
     controls.start.active = live || starting;
     controls.start.title = title;
     controls.start.shortcut = hasShortcut ? @"⌥⌘G" : @"";
     controls.start.enabled = !finishing;
-    controls.start.needsDisplay = YES;
-    controls.note.stringValue = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
-        @"Listening to system audio" : @"System audio · On device";
-    controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
-    controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
+    controls.idleNote = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
+        @"System audio · Listening" : @"System audio · On device";
+    controls.history.shortcut = hasHistoryKey ? @"⌥⌘B" : @"";
     controls.history.enabled = (review & CanPause) != 0;
     controls.history.active = (review & Paused) != 0;
     controls.previous.enabled = (review & CanRewind) != 0;
@@ -506,17 +600,16 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
         [b setAccessibilityValue:@(b.state)];
     }
     controls.languages.enabled = controls.targets.enabled = !live && !starting && !finishing;
-    controls.languages.toolTip = live ? @"Stop captions to change language" : @"Type a language name in the menu";
     [controls showChoice];
     controls.translate.enabled = !starting && !finishing;
     if (!controls.languages.enabled && popover.contentViewController != controls) [controls showPage:controls];
-    controls.idleNote = controls.note.stringValue;
     controls.idleShortcut = controls.start.shortcut;
     [controls refreshDownload];
     controls.clipButton.enabled = controls.save.enabled = count > 0;
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];
+    [controls updateFooterForLive:live count:count];
     controls.summary.stringValue = count ? [NSString stringWithFormat:@"%lu caption%@ · %@",(unsigned long)count,
         count == 1 ? @"" : @"s", live ? @"In memory" : @"Save before your next session"] :
-        live ? @"Waiting for the first caption…" : @"No transcript yet";
+        live ? @"Waiting for the first caption…" : @"";
 }
