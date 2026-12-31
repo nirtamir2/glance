@@ -6,7 +6,7 @@ priv fn feed(mut s: Session, text: str, language: u64, final_line: bool, now: u6
     jobs[0].text.clone()
 }
 
-test "translation waits for a repeated prefix" {
+test "a repeated prefix confirms matching words only" {
     assert repeated_prefix("I said 50", "I said 15") == ""
     assert repeated_prefix("See you on Friday", "See you on Thursday") == "See you on"
 }
@@ -30,10 +30,10 @@ test "late results never replace a newer line and drafts are not saved" {
 
 test "reader receives only committed rows, even when translations arrive out of order" {
     let s = Session {}
-    assert feed(mut s, "We should check", 0, false, 1000) == ""
-    assert feed(mut s, "We should check the time", 0, false, 1100) == "We should check"
+    assert feed(mut s, "We should check", 0, false, 1000) == "We should"
+    assert feed(mut s, "We should check the time", 0, false, 1100) == ""
     let draft = s.lines[s.lines.len() - 1].id
-    assert translated(mut s, draft, "כדאי לבדוק") == 1
+    assert translated(mut s, draft, "כדאי לנו") == 1
     assert transcript(s).is_empty()
     assert feed(mut s, "We should check the time.", 0, true, 1200) == "We should check the time."
     let first = s.lines[s.lines.len() - 1].id
@@ -55,7 +55,7 @@ test "Hebrew speech and disabled translation bypass OPUS" {
 
 test "corrected source invalidates visible Hebrew before the replacement arrives" {
     let s = Session {}
-    assert feed(mut s, "We agreed on 50 percent", 0, false, 1000) == ""
+    assert feed(mut s, "We agreed on 50 percent", 0, false, 1000) == "We agreed on 50"
     assert feed(mut s, "We agreed on 50 percent today", 0, false, 1400) == "We agreed on 50 percent"
     translated(mut s, s.lines[s.lines.len() - 1].id, "סיכמנו על 50 אחוז")
     assert feed(mut s, "We agreed on 50 percent today at noon", 0, false, 1550) == ""
@@ -69,7 +69,7 @@ test "corrected source invalidates visible Hebrew before the replacement arrives
 
 test "late translation cannot revive a changed number while throttled" {
     let s = Session {}
-    assert feed(mut s, "We agreed on 5", 0, false, 1000) == ""
+    assert feed(mut s, "We agreed on 5", 0, false, 1000) == "We agreed on"
     assert feed(mut s, "We agreed on 5 percent", 0, false, 1400) == "We agreed on 5"
     let old = s.lines[s.lines.len() - 1].id
     assert feed(mut s, "We agreed on 50 percent", 0, false, 1699) == ""
@@ -99,4 +99,49 @@ test "Spanish requests keep the source and English is skipped when already the t
     assert feed(mut s, "Yes.", 0, true, 3000).is_empty()
     assert transcript(s).contains("Does ten work for you?")
     assert feed(mut s, "שלום", 1, true, 4000) == "שלום"
+}
+
+test "first visible words translate before the next speech update" {
+    let s = Session {}
+    feed(mut s, "Previous.", 0, true, 900)
+    assert feed(mut s, "Please write", 0, false, 1000).is_empty()
+    let jobs = ingest(mut s, "Please write down the app", 0, false, false, 1320)
+    assert jobs.len() == 1 && !jobs[0].complete
+    assert jobs[0].text == "Please write down the"
+    assert jobs[0].text == live_text(s.lines[1], 1320)
+    assert pace(mut s, 1320) == 680 && s.cursor == 0
+    translated(mut s, jobs[0].id, "אנא רשום את")
+    assert pace(mut s, 1350) == 350 && s.cursor == 1
+    assert feed(mut s, "Please write down the address", 0, false, 1640).is_empty()
+    assert s.lines[1].translation == "אנא רשום את"
+}
+
+test "even an identical completed phrase upgrades a visible draft before export" {
+    let s = Session {}
+    feed(mut s, "We have time.", 0, false, 1000)
+    let draft = ingest(mut s, "We have time.", 0, false, false, 1320)
+    assert draft.len() == 1 && !draft[0].complete && draft[0].text == "We have time."
+    translated(mut s, draft[0].id, "טיוטה")
+    let final = ingest(mut s, "We have time.", 0, true, false, 1340)
+    assert final.len() == 1 && final[0].complete && final[0].id != draft[0].id
+    assert s.lines[0].translation == "טיוטה" && transcript(s) == "We have time.\n"
+    assert translated(mut s, final[0].id, "יש לנו זמן.") == 1
+    assert translated(mut s, draft[0].id, "ישן") == 0
+    assert transcript(s) == "We have time.\nיש לנו זמן.\n"
+}
+
+test "an early draft cannot overwrite a shortened final or survive a correction" {
+    let s = Session {}
+    let draft = ingest(mut s, "Pick door five please", 0, false, false, 1000)
+    assert draft[0].text == "Pick door five"
+    translated(mut s, draft[0].id, "חמש")
+    assert feed(mut s, "Pick door four please", 0, false, 1110).is_empty()
+    assert s.lines[0].translation.is_empty()
+    let update = ingest(mut s, "Pick door four now", 0, false, false, 1320)
+    assert update[0].text == "Pick door four"
+    let final = ingest(mut s, "Pick door four", 0, true, false, 1330)
+    assert final.len() == 1 && final[0].complete
+    assert translated(mut s, update[0].id, "מאוחר") == 0
+    assert translated(mut s, final[0].id, "ארבע") == 1
+    assert transcript(s) == "Pick door four\nארבע\n"
 }

@@ -5,21 +5,28 @@
 #import "tinyasr.h"
 #import "tinylid.h"
 
-extern const char *gl_translate(const char *dir, const char *text, const char *prefix);
+extern bool gl_prepare(const char *dir);
+extern const char *gl_translate(const char *dir, const char *text, const char *prefix, bool final);
 
 NSString *resource(NSString *relative) {
     return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:relative];
 }
 
-static NSString *translateText(NSString *text, NSString *code, NSString *target) {
-    NSArray *route = translationRoute(code,target);
-    if (!route.count) return nil;
-    // Only the serial translation worker (or the standalone smoke test) enters here.
+// Called only on the translation queue or by the standalone smoke test.
+static BOOL prepareRoute(NSArray<NSString *> *route) {
     static NSArray *verified;
-    if (![verified isEqual:route]) {
-        for (NSString *pack in route) if (!verifyPack(pack)) return nil;
-        verified = route;
+    if (!route.count) return NO;
+    if ([verified isEqual:route]) return YES;
+    for (NSString *pack in route) {
+        if (!verifyPack(pack) || !gl_prepare(packFolder(pack).fileSystemRepresentation)) return NO;
     }
+    verified = route;
+    return YES;
+}
+
+static NSString *translateText(NSString *text, NSString *code, NSString *target, bool final) {
+    NSArray *route = translationRoute(code,target);
+    if (!prepareRoute(route)) return nil;
     // Fast speech can commit several sentences together. OPUS sometimes ends
     // after the first one. Translate each sentence, keeping one caption ID.
     CFStringTokenizerRef sentences = CFStringTokenizerCreate(NULL,(__bridge CFStringRef)text,
@@ -33,7 +40,7 @@ static NSString *translateText(NSString *text, NSString *code, NSString *target)
         if (!sentence.length) continue;
         for (NSString *pack in route) {
             NSString *prefix = [pack isEqual:@"en-mul"] ? targetToken(target) : nil;
-            const char *result = gl_translate(packFolder(pack).fileSystemRepresentation,sentence.UTF8String,prefix.UTF8String);
+            const char *result = gl_translate(packFolder(pack).fileSystemRepresentation,sentence.UTF8String,prefix.UTF8String,final);
             if (!result || !*result) {
                 CFRelease(sentences);
                 return nil;
@@ -56,11 +63,18 @@ static dispatch_queue_t translationQueue(void) {
     return queue;
 }
 
+// Verify and load only the enabled pair while speech is starting. A failed
+// preload is retried by the first request, without blocking audio capture.
+void gc_prepare_translation(void) {
+    NSArray *packs = LanguageChoice.current.translationPacks;
+    dispatch_async(translationQueue(), ^{ @autoreleasepool { prepareRoute(packs); } });
+}
+
 // Smaller models sometimes return just the spoken reply. Reuse the selected
 // language pack without altering the caption queue's latest draft token.
 void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
     dispatch_async(translationQueue(), ^{
-        NSString *translation = translateText(text,source,target);
+        NSString *translation = translateText(text,source,target,true);
         dispatch_async(dispatch_get_main_queue(), ^{ done(translation); });
     });
 }
@@ -73,10 +87,10 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         dispatch_async(translationQueue(), ^{
             @autoreleasepool {
                 if (!final && token != __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE)) return;
-                NSString *result = translateText(input,code,target);
+                NSString *result = translateText(input,code,target,final);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (result.length) post(Translated, token, result);
-                    else if ([LanguageChoice.current.target isEqual:target] && LanguageChoice.current.enabled &&
+                    else if (final && [LanguageChoice.current.target isEqual:target] && LanguageChoice.current.enabled &&
                              token == __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE))
                         post(TranslationFailed, token, @"Couldn’t translate this language pair. Captions still work.");
                 });
@@ -206,7 +220,7 @@ int smokeTest(NSString *path, NSUInteger language) {
         for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
             printf("%s\t%s\n",speechCodes()[lang].UTF8String,phrase.UTF8String);
             if (!translationRoute(speechCodes()[lang],target).count) continue;
-            NSString *result = translateText(phrase,speechCodes()[lang],target);
+            NSString *result = translateText(phrase,speechCodes()[lang],target,true);
             if (![result length]) failed = YES;
             else printf("translation\t%s\n",result.UTF8String);
         }

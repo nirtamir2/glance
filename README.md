@@ -34,7 +34,7 @@ The first download contacts Hugging Face for the selected model files. Audio sta
 
 To launch Glance and start system audio captions in one step, run `open ~/Applications/Glance.app --args --listen` while Glance is closed. A normal launch leaves listening off.
 
-Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Words appear as you speak. The last word of a draft can wait up to 380 ms for confirmation. Translation starts on a repeated prefix or a completed phrase.
+Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Words appear as you speak. The last word of a draft can wait up to 380 ms for confirmation. Once two words are visible, Glance can start translating a draft without waiting for the next speech update. It checks more translation options for each completed phrase and saves only that result in the transcript.
 
 Glance moves on as soon as the next stable caption and its translation are ready. If a newer phrase has been waiting for one second, the panel jumps to the latest words even if the translation is still pending. Scroll back to see skipped phrases. All finalized phrases remain in the transcript.
 
@@ -60,7 +60,7 @@ Copilot is off by default. Choose an installed local chat model in **Ollama**, o
 
 Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Only your preferences persist automatically. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
 
-This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Translation waits for a repeated phrase or a final transcript, so it can lag behind the speaker. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
+This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Draft translations can change as Glance hears more of the sentence. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
 ## Build from source
 

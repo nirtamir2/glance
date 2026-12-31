@@ -19,6 +19,7 @@ priv extern service Mac {
     fn stop() = "gc_stop"
     fn target() -> u64 = "gc_target"
     fn translating() -> bool = "gc_translating"
+    fn prepare_translation() = "gc_prepare_translation"
     fn request(text: [u8], id: u64, final_line: bool, source: u64) = "gc_request"
     fn now() -> u64 = "gc_now"
     fn export_text(text: [u8], save: bool) = "gc_export"
@@ -76,11 +77,14 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         let enabled = Mac.translating()
         if s.translate == enabled { return }
         s.translate = enabled
+        if s.listening && s.translate { Mac.prepare_translation() }
         if s.listening && s.translate && !s.lines.is_empty() {
             let i = std.num.min(s.cursor, s.lines.len() - 1)
             if s.lines[i].source != s.target && s.lines[i].translation.is_empty() {
-                let text = s.lines[i].text.clone()
-                let job = request_line(mut s, i, text, true, Mac.now())
+                let now = Mac.now()
+                let text = live_text(s.lines[i], now)
+                let complete = i < s.committed || i + 1 < s.lines.len()
+                let job = request_line(mut s, i, text, complete, now)
                 Mac.request(job.text, job.id, job.complete, job.source)
             }
         }
@@ -135,6 +139,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.alert(payload())
     } else if e.kind == 16 {
         ready(mut s)
+        if s.listening && s.translate { Mac.prepare_translation() }
     } else if (e.kind == 17 || e.kind == 18 || e.kind == 21 || e.kind == 22) && s.listening && !s.stopping {
         let previous = s.held.id
         navigate(mut s, e.kind, e.arg == 1, Mac.now())

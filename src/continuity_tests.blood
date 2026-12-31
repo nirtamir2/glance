@@ -20,13 +20,14 @@ test "a translated phrase goes live immediately even if the previous translation
 test "committing a prefix never discards or duplicates the next draft" {
     let s = Session {}
     let jobs = ingest(mut s, "One.\nWe need to bring", 0, false, false, 1000)
-    assert jobs.len() == 1 && jobs[0].complete
+    assert jobs.len() == 2 && jobs[0].complete && !jobs[1].complete
+    assert jobs[1].text == "We need to"
     assert translated(mut s, jobs[0].id, "אחת.") == 1
     assert s.committed == 0
     assert pace(mut s, 2600) == 0 && s.cursor == 1
     assert ingest(mut s, "One.", 0, true, true, 2650).is_empty()
     assert s.lines.len() == 2 && s.cursor == 1 && s.lines[1].seen == 1000
-    assert feed(mut s, "We need to bring the tickets", 0, false, 2700) == "We need to bring"
+    assert feed(mut s, "We need to bring the tickets", 0, false, 2700) == "We need to bring the"
     assert transcript(s) == "One.\nאחת.\n"
     assert feed(mut s, "We need to bring the tickets.", 0, true, 2800) == "We need to bring the tickets."
     assert s.committed == 2 && s.lines.len() == 2

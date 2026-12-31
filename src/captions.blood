@@ -9,7 +9,10 @@ priv struct Line {
     seen: u64 = 0
     id: u64 = 0
     requested: str = ""
+    // Source text behind the current translation. Only a full search
+    // fills shown, so a matching live draft can never enter the transcript.
     shown: str = ""
+    previewed: str = ""
     last_request: u64 = 0
     guaranteed: bool = false
     stable: bool = false
@@ -60,6 +63,12 @@ priv fn repeated_prefix(previous: str, draft: str) -> str {
     std.text.join(shared, " ")
 }
 
+priv fn without_last_word(text: str) -> str {
+    let words = text.split(" ")
+    let _ = words.pop() ?? ""
+    std.text.join(words, " ")
+}
+
 priv fn request_line(mut s: Session, i: u64, text: str, complete: bool, now: u64) -> Request {
     s.serial += 1
     s.lines[i].id = s.serial
@@ -85,10 +94,11 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         let complete = final_line || i + 1 < end
         if s.lines[i].source != language { s.lines[i] = Line { seen: now, source: language } }
         if s.lines[i].text != part && i < first_change { first_change = i }
-        let candidate = if complete { part.clone() } else { repeated_prefix(s.lines[i].text, part) }
-        if !still_matches(part, s.lines[i].shown) {
+        let confirmed = if complete { part.clone() } else { repeated_prefix(s.lines[i].text, part) }
+        if !still_matches(part, s.lines[i].shown) || !still_matches(part, s.lines[i].previewed) {
             s.lines[i].translation = ""
             s.lines[i].shown = ""
+            s.lines[i].previewed = ""
         }
         if !still_matches(part, s.lines[i].requested) {
             s.lines[i].id = 0
@@ -96,11 +106,17 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         }
         // The last word changes most often. Keep the rest streaming, then
         // release it on confirmation or after one quiet decoder interval.
-        let changing = candidate != part && part.contains(" ")
+        let changing = confirmed != part && part.contains(" ")
         s.lines[i].reveal_at = if changing { now + 380 } else { 0 }
         s.lines[i].text = part.clone()
-        s.lines[i].stable = !candidate.is_empty()
-        if !s.translate || language == s.target || candidate.is_empty() { continue }
+        s.lines[i].stable = !confirmed.is_empty()
+        if !s.translate || language == s.target { continue }
+
+        // Start on the same words the overlay can show. Leave a changing
+        // last word out and wait for at least two visible words on a new draft.
+        let candidate = if changing { without_last_word(part) } else { confirmed.clone() }
+        if candidate.is_empty() || (changing && !candidate.contains(" ")) { continue }
+        s.lines[i].stable = true
         let next = candidate != s.lines[i].requested &&
             (s.lines[i].last_request == 0 || now >= s.lines[i].last_request + 300)
         // The worker may cancel drafts, but a full clause already in flight
@@ -148,7 +164,13 @@ priv fn translated(mut s: Session, id: u64, result: str) -> u64 {
         i -= 1
         if s.lines[i].id == id {
             s.lines[i].translation = result.clone()
-            s.lines[i].shown = s.lines[i].requested.clone()
+            if s.lines[i].guaranteed {
+                s.lines[i].shown = s.lines[i].requested.clone()
+                s.lines[i].previewed = ""
+            } else {
+                s.lines[i].previewed = s.lines[i].requested.clone()
+                s.lines[i].shown = ""
+            }
             if s.reviewing && i == s.cursor && s.held.text == s.lines[i].text && s.held.translation.is_empty() {
                 s.held.translation = result.clone()
             }
@@ -192,9 +214,7 @@ priv fn ready(mut s: Session) {
 
 priv fn live_text(row: Line, now: u64) -> str {
     if row.reveal_at <= now { return row.text.clone() }
-    let words = row.text.split(" ")
-    let _ = words.pop() ?? ""
-    std.text.join(words, " ")
+    without_last_word(row.text)
 }
 
 // The oldest waiting phrase bounds lag. Later speech and translations
