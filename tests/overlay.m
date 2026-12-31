@@ -10,6 +10,7 @@
 #import "Phrases.m"
 #import "Host.m"
 #import "Controls.m"
+#import "LanguagePages.m"
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
 static CGFloat opacityAt(NSTextField *field, NSString *word) {
@@ -241,6 +242,8 @@ static void testFastSpeech(void) {
     }
 }
 
+#import "downloads.m"
+
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -354,5 +357,6 @@ int main() {
         }
         gc_hide();
         NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
+        testDownloads();
     }
 }

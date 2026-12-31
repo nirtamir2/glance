@@ -114,6 +114,21 @@ NSArray *requiredPacks(NSString *code, NSString *target) {
     [defaults setObject:@{@"target":_target,@"enabled":@(_enabled)} forKey:[@"Pair." stringByAppendingString:_source]];
 }
 - (NSArray *)packs { return requiredPacks(_source, _enabled ? _target : nil); }
+- (NSArray *)speechPacks { return requiredPacks(_source, nil); }
+- (NSArray *)translationPacks {
+    NSMutableArray *packs = self.packs.mutableCopy;
+    [packs removeObjectsInArray:self.speechPacks];
+    return packs;
+}
+- (BOOL)speechReady {
+    for (NSString *pack in self.speechPacks) if (!packInstalled(pack)) return NO;
+    return YES;
+}
+- (BOOL)translationReady {
+    if (!_enabled) return NO;
+    for (NSString *pack in self.translationPacks) if (!packInstalled(pack)) return NO;
+    return YES;
+}
 @end
 
 // ASR packs and OPUS pairs can share a name, for example fr-de.
@@ -128,11 +143,14 @@ static NSString *repository(NSString *pack) {
     if ([pack isEqual:@"en-ko"]) return @"ooeoeo/opus-mt-tc-big-en-ko-ct2-float16";
     return [NSString stringWithFormat:@"manancode/opus-mt-%@-ctranslate2-android",pack];
 }
-NSString *packFolder(NSString *pack) {
+static NSString *modelRoot(void) {
     NSString *folder = NSProcessInfo.processInfo.environment[@"GLANCE_MODEL_DIR"];
     if (!folder) folder = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject
                            stringByAppendingPathComponent:@"Glance/Models"];
-    return [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@",pack,revision(pack)]];
+    return folder;
+}
+NSString *packFolder(NSString *pack) {
+    return [modelRoot() stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@",pack,revision(pack)]];
 }
 static NSArray *filenames(NSString *pack) {
     return speechMetadata(pack) ? @[@"speech.tzf"] :
@@ -170,6 +188,76 @@ static BOOL checkPack(NSString *pack, BOOL verify) {
 BOOL packInstalled(NSString *pack) { return checkPack(pack, NO); }
 BOOL verifyPack(NSString *pack) { return checkPack(pack, YES); }
 
+// Download totals use compressed speech files and the five pinned OPUS
+// files. The storage view measures the unpacked files on this Mac instead.
+uint64_t downloadBytes(NSArray *packs) {
+    uint64_t total = 0;
+    for (NSString *pack in packs) {
+        if (packInstalled(pack)) continue;
+        NSNumber *size = speechMetadata(pack).firstObject ?: catalog()[@"translationBytes"][pack];
+        total += size.unsignedLongLongValue;
+    }
+    return total;
+}
+NSString *packSize(uint64_t bytes) {
+    return [NSString stringWithFormat:@"%.0f MB",bytes/1e6];
+}
+
+NSArray *installedPacks(void) {
+    NSMutableArray *result = NSMutableArray.array;
+    for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:modelRoot() error:nil]) {
+        NSRange split = [file rangeOfString:@"-" options:NSBackwardsSearch];
+        if (split.location == NSNotFound) continue;
+        NSString *pack = [file substringToIndex:split.location];
+        if (revision(pack) && [packFolder(pack).lastPathComponent isEqual:file] && packInstalled(pack))
+            [result addObject:pack];
+    }
+    return [result sortedArrayUsingSelector:@selector(compare:)];
+}
+
+NSString *packName(NSString *pack) {
+    if (speechMetadata(pack)) {
+        NSMutableOrderedSet *names = NSMutableOrderedSet.orderedSet;
+        for (NSString *code in speechCodes()) {
+            if ([code isEqual:@"auto"] || ![speechPack(code) isEqual:pack]) continue;
+            [names addObject:targetNames()[speechBase(code)] ?: speechName(code)];
+        }
+        return [names.array componentsJoinedByString:@", "];
+    }
+    NSRange split = [pack rangeOfString:@"-"];
+    NSString *from = [pack substringToIndex:split.location], *to = [pack substringFromIndex:split.location+1];
+    NSString *(^name)(NSString *) = ^NSString *(NSString *code) {
+        return [code isEqual:@"mul"] ? @"Multilingual" : targetNames()[code] ?: speechName(code) ?: code.uppercaseString;
+    };
+    return [NSString stringWithFormat:@"%@ → %@",name(from),name(to)];
+}
+
+uint64_t installedBytes(NSString *pack) {
+    uint64_t total = 0;
+    for (NSString *name in [filenames(pack) arrayByAddingObject:@"installed.plist"]) {
+        NSString *file = [packFolder(pack) stringByAppendingPathComponent:name];
+        total += [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil].fileSize;
+    }
+    return total;
+}
+
+BOOL removePack(NSString *pack, NSError **error) {
+    if (![installedPacks() containsObject:pack]) return NO;
+    if (![NSFileManager.defaultManager removeItemAtPath:packFolder(pack) error:error]) return NO;
+    // A shared translation pack may be selected for several spoken languages.
+    // Re-selecting any of them should not undo a deliberate removal.
+    if (!speechMetadata(pack)) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        for (NSString *source in speechCodes()) {
+            NSString *key = [@"Pair." stringByAppendingString:source];
+            NSDictionary *pair = [defaults dictionaryForKey:key];
+            if ([pair[@"enabled"] boolValue] && [requiredPacks(source,pair[@"target"]) containsObject:pack])
+                [defaults setObject:@{@"target":pair[@"target"],@"enabled":@NO} forKey:key];
+        }
+    }
+    return YES;
+}
+
 static BOOL unpack(NSString *gzip, NSString *path) {
     gzFile input = gzopen(gzip.fileSystemRepresentation,"rb");
     if (!input) return NO;
@@ -188,6 +276,7 @@ static BOOL unpack(NSString *gzip, NSString *path) {
 @interface LanguageDownload ()
 @property (atomic) NSURLSessionDownloadTask *task;
 @property (atomic) BOOL cancelled;
+@property (atomic) uint64_t total, completed;
 @property (atomic, copy) NSString *label;
 @end
 
@@ -197,11 +286,11 @@ static BOOL unpack(NSString *gzip, NSString *path) {
     [self.task cancel];
 }
 - (NSString *)status {
-    NSURLSessionDownloadTask *task = self.task;
-    int64_t size = task.countOfBytesExpectedToReceive;
+    uint64_t size = self.total;
     NSString *label = self.label ?: @"Preparing languages…";
-    if (size < 1000000) return label;
-    return [NSString stringWithFormat:@"%@ · %.0f / %.0f MB",label,task.countOfBytesReceived/1e6,size/1e6];
+    if (!size) return label;
+    uint64_t progress = self.completed + self.task.countOfBytesReceived;
+    return [NSString stringWithFormat:@"%@ · %.0f / %@",label,MIN(progress,size)/1e6,packSize(size)];
 }
 
 // Serialize files within a pack to bound memory, including large TC models.
@@ -263,6 +352,7 @@ static BOOL unpack(NSString *gzip, NSString *path) {
             return @"Missing model metadata";
         NSString *error = [self fetch:[url stringByAppendingString:remote] into:tmp];
         if (error) return error;
+        self.completed += length.unsignedLongLongValue;
         @autoreleasepool {
             NSData *bytes = readFile(tmp);
             NSString *hash = digest(bytes);
@@ -292,9 +382,10 @@ static BOOL unpack(NSString *gzip, NSString *path) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
         NSFileManager *fm = NSFileManager.defaultManager;
         NSString *failure = nil;
+        self.total = downloadBytes(packs);
         for (NSString *pack in packs) {
             if (self.cancelled) break;
-            self.label = [NSString stringWithFormat:@"%@ · %@",speechMetadata(pack) ? @"Speech" : @"Translation",pack.pathExtension.length ? pack.pathExtension.uppercaseString : pack.uppercaseString];
+            self.label = speechMetadata(pack) ? @"Speech" : @"Translation";
             if (verifyPack(pack)) continue;
             NSString *dest = packFolder(pack);
             NSString *dir = [dest.stringByDeletingLastPathComponent stringByAppendingPathComponent:NSUUID.UUID.UUIDString];

@@ -13,7 +13,8 @@ NSString *resource(NSString *relative);
 void gc_stop(void);
 void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *));
 void gc_start(uint64_t lang);
-BOOL languagesReady(void);
+BOOL speechReady(void);
+void showLanguageSetup(NSButton *anchor);
 void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 

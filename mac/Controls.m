@@ -1,6 +1,6 @@
 #import "Glance.h"
 #import "Copilot.h"
-#import "Languages.h"
+#import "MenuPage.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned c) {
@@ -17,12 +17,6 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 
 // Let AppKit own focus, activation and accessibility. Match the two shortcut
 // rows without embedding spacing or keyboard glyphs in their spoken labels.
-@interface MenuAction : NSButton
-@property(copy) NSString *shortcut, *symbol;
-@property BOOL active, hovered, danger;
-@property NSTrackingArea *hoverArea;
-@end
-
 @implementation MenuAction
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -123,7 +117,7 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 @end
 
 static NSPopover *popover;
-@interface Controls : NSViewController
+@interface Controls : MenuPage
 @property MenuAction *start, *sample, *clipButton, *save, *clear;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
@@ -133,11 +127,12 @@ static NSPopover *popover;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
 @property NSArray *downloading;
+@property MenuAction *manage, *transfer;
 @property NSMutableArray<LayoutChoice *> *placements;
 @property NSTimer *clearTimer, *feedbackTimer;
 @end
 
-@implementation Controls
+@implementation MenuPage
 - (NSTextField *)text:(NSString *)label frame:(NSRect)frame size:(CGFloat)size color:(unsigned)c {
     NSTextField *t = [NSTextField labelWithString:label];
     t.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
@@ -165,80 +160,8 @@ static NSPopover *popover;
     box.fillColor = rgb(0x2b2b32);
     [self.view addSubview:box];
 }
-- (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,354,463)];
-    self.view.wantsLayer = YES;
-    self.view.layer.backgroundColor = rgb(0x15151a).CGColor;
-    self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,406,42,42);
-    [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(63,427,125,19) size:15 color:0xf3f3f6];
-    _note = [self text:@"" frame:NSMakeRect(63,409,235,16) size:11 color:0xadadba];
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,411,32,32) action:Quit];
-    quit.toolTip = @"Quit Glance";
-    [quit setAccessibilityLabel:quit.toolTip];
-    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,351,318,42) action:Toggle];
-    [self text:@"Placement" frame:NSMakeRect(16,313,140,18) size:13 color:0xe1e2e9];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(165,308,88,28) action:SuggestReply];
-    copilot.toolTip = @"Set up suggested replies and choose a model";
-    copilot.action = @selector(openCopilot:);
-    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,308,86,28) action:Preview];
-    _placements = NSMutableArray.array;
-    const NSUInteger order[] = {0,2,1,3};
-    for (NSUInteger i=0; i<4; i++) {
-        LayoutChoice *b = [LayoutChoice new];
-        b.location = order[i];
-        b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
-        if (b.location == 0) b.toolTip = @"Scroll up on the notch to read back. Hold Option to reach the menu bar.";
-        b.tag = Position;
-        b.target = self;
-        b.action = @selector(act:);
-        b.bordered = NO;
-        b.frame = NSMakeRect(18+81*i,236,75,67);
-        [b setAccessibilityLabel:b.title];
-        [b setAccessibilityRole:NSAccessibilityRadioButtonRole];
-        [self.view addSubview:b];
-        [_placements addObject:b];
-    }
-    [self divider:219];
-    [self text:@"Spoken language" frame:NSMakeRect(16,185,132,18) size:13 color:0xe1e2e9];
-    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,146,94,18) size:13 color:0xe1e2e9];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,180,194,28)];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,144,28)];
-    for (NSPopUpButton *menu in @[_languages,_targets]) {
-        menu.tag = Language;
-        menu.target = self;
-        menu.action = @selector(act:);
-        menu.font = [NSFont systemFontOfSize:12];
-        [self.view addSubview:menu];
-    }
-    [_languages setAccessibilityLabel:@"Spoken language"];
-    [_targets setAccessibilityLabel:@"Translation language"];
-    [self fillMenu:_languages codes:speechCodes()];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,143,40,25)];
-    _translate.controlSize = NSControlSizeSmall;
-    _translate.tag = Translate;
-    _translate.target = self;
-    _translate.action = @selector(act:);
-    [_translate setAccessibilityLabel:@"Show translation"];
-    [self.view addSubview:_translate];
-    _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
-    _previous.toolTip = @"Previous phrase";
-    [_previous setAccessibilityLabel:_previous.toolTip];
-    _history = [self button:@"Pause reading" symbol:@"pause.fill" frame:NSMakeRect(59,96,236,35) action:LookBack];
-    _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,96,36,35) action:NextCaption];
-    _next.toolTip = @"Next phrase";
-    [_next setAccessibilityLabel:_next.toolTip];
-    [self divider:79];
-    _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
-    _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
-    _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
-    _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
-}
-- (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes {
+- (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes spoken:(BOOL)spoken {
     [menu removeAllItems];
-    BOOL spoken = menu == _languages;
     NSArray *quick = spoken ? @[@"auto",@"en",@"es",@"he"] : @[@"en",@"es",@"he"];
     NSMutableArray *rest = codes.mutableCopy;
     [rest removeObjectsInArray:quick];
@@ -252,11 +175,93 @@ static NSPopover *popover;
     }
 }
 
+- (void)makeView:(CGFloat)height {
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,354,height)];
+    _menuSize = self.view.frame.size;
+    self.view.wantsLayer = YES;
+    self.view.layer.backgroundColor = rgb(0x15151a).CGColor;
+    self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+}
+@end
+
+@implementation Controls
+- (void)loadView {
+    [self makeView:497];
+    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    icon.frame = NSMakeRect(15,440,42,42);
+    [self.view addSubview:icon];
+    [self text:@"Glance" frame:NSMakeRect(63,461,125,19) size:15 color:0xf3f3f6];
+    _note = [self text:@"" frame:NSMakeRect(63,443,235,16) size:11 color:0xadadba];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,445,32,32) action:Quit];
+    quit.toolTip = @"Quit Glance";
+    [quit setAccessibilityLabel:quit.toolTip];
+    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,385,318,42) action:Toggle];
+    [self text:@"Placement" frame:NSMakeRect(16,347,140,18) size:13 color:0xe1e2e9];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(165,342,88,28) action:SuggestReply];
+    copilot.toolTip = @"Set up suggested replies and choose a model";
+    copilot.action = @selector(openCopilot:);
+    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,342,86,28) action:Preview];
+    _placements = NSMutableArray.array;
+    const NSUInteger order[] = {0,2,1,3};
+    for (NSUInteger i=0; i<4; i++) {
+        LayoutChoice *b = [LayoutChoice new];
+        b.location = order[i];
+        b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
+        if (b.location == 0) b.toolTip = @"Scroll up on the notch to read back. Hold Option to reach the menu bar.";
+        b.tag = Position;
+        b.target = self;
+        b.action = @selector(act:);
+        b.bordered = NO;
+        b.frame = NSMakeRect(18+81*i,270,75,67);
+        [b setAccessibilityLabel:b.title];
+        [b setAccessibilityRole:NSAccessibilityRadioButtonRole];
+        [self.view addSubview:b];
+        [_placements addObject:b];
+    }
+    [self divider:253];
+    [self text:@"Spoken language" frame:NSMakeRect(16,219,132,18) size:13 color:0xe1e2e9];
+    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,180,94,18) size:13 color:0xe1e2e9];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,214,194,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,175,144,28)];
+    for (NSPopUpButton *menu in @[_languages,_targets]) {
+        menu.tag = Language;
+        menu.target = self;
+        menu.action = @selector(act:);
+        menu.font = [NSFont systemFontOfSize:12];
+        [self.view addSubview:menu];
+    }
+    [_languages setAccessibilityLabel:@"Spoken language"];
+    [_targets setAccessibilityLabel:@"Translation language"];
+    [self fillMenu:_languages codes:speechCodes() spoken:YES];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,177,40,25)];
+    _translate.controlSize = NSControlSizeSmall;
+    _translate.tag = Translate;
+    _translate.target = self;
+    _translate.action = @selector(act:);
+    [_translate setAccessibilityLabel:@"Show translation"];
+    [self.view addSubview:_translate];
+    _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(9,139,148,28) action:Language];
+    _manage.action = @selector(manageDownloads:);
+    _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(189,139,152,28) action:Language];
+    _transfer.action = @selector(transfer:);
+    _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
+    _previous.toolTip = @"Previous phrase";
+    [_previous setAccessibilityLabel:_previous.toolTip];
+    _history = [self button:@"Pause reading" symbol:@"pause.fill" frame:NSMakeRect(59,96,236,35) action:LookBack];
+    _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,96,36,35) action:NextCaption];
+    _next.toolTip = @"Next phrase";
+    [_next setAccessibilityLabel:_next.toolTip];
+    [self divider:79];
+    _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
+    _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
+    _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
+    _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
 - (void)showChoice {
     LanguageChoice *choice = LanguageChoice.current;
     if (![_menuSource isEqual:choice.source]) {
         _menuSource = choice.source;
-        [self fillMenu:_targets codes:choice.targets];
+        [self fillMenu:_targets codes:choice.targets spoken:NO];
         [_languages selectItemAtIndex:[_languages indexOfItemWithRepresentedObject:choice.source]];
     }
     [_targets selectItemAtIndex:[_targets indexOfItemWithRepresentedObject:choice.target]];
@@ -266,49 +271,121 @@ static NSPopover *popover;
 }
 
 - (void)refreshDownload {
-    if (!_languages.enabled) return;
-    BOOL ready = languagesReady();
-    _start.active = NO;
-    _start.title = _download ? @"Cancel download" : _downloadError ? @"Retry download" :
-                   ready ? @"Start captions" : @"Download language packs";
-    _start.symbol = _download ? @"xmark.circle" : ready ? @"waveform" : @"arrow.down.circle";
-    _start.shortcut = ready ? _idleShortcut : @"";
-    _start.needsDisplay = YES;
-    _note.toolTip = _downloadError;
     LanguageChoice *choice = LanguageChoice.current;
+    BOOL ready = choice.speechReady;
+    BOOL missingTranslation = choice.enabled && !choice.translationReady;
+    _manage.enabled = _languages.enabled && !_download;
+    _manage.toolTip = _manage.enabled ? @"View or remove language packs" :
+        _download ? @"Wait for the download or cancel it first." : @"Stop captions to manage downloads.";
+    // Once speech is available, the primary action always controls listening.
+    _transfer.hidden = !ready || (!_download && !missingTranslation);
+    if (!_transfer.hidden) {
+        _transfer.title = _download ? @"Cancel download" : _downloadError ? @"Retry translation" :
+            [@"Download · " stringByAppendingString:packSize(downloadBytes(choice.translationPacks))];
+        _transfer.symbol = _download ? @"xmark.circle" : @"arrow.down.circle";
+        _transfer.needsDisplay = YES;
+    }
+    if (_languages.enabled) {
+        _start.active = NO;
+        _start.title = ready ? @"Start captions" : _download ? @"Cancel download" :
+            _downloadError ? @"Retry download" : [@"Download · " stringByAppendingString:packSize(downloadBytes(choice.packs))];
+        _start.symbol = ready ? @"waveform" : _download ? @"xmark.circle" : @"arrow.down.circle";
+        _start.shortcut = ready ? _idleShortcut : @"";
+        _start.needsDisplay = YES;
+    }
+    _note.toolTip = _downloadError;
     BOOL pivot = choice.enabled && (translationRoute(choice.source,choice.target).count == 2 ||
         ([choice.source isEqual:@"auto"] && translationRoute(@"he",choice.target).count == 2));
-    _note.stringValue = _download ? _download.status : _downloadError ? @"Download failed · Hover for details" :
-        !ready ? @"Download once to use offline" : pivot ? @"On device · Via English" : _idleNote;
+    _note.stringValue = _download ? _download.status : _downloadError ?
+        (ready ? @"Translation failed · Captions available" : @"Download failed · Hover for details") :
+        !ready ? @"Download once to use offline" : missingTranslation ? @"Translation needs a download" :
+        pivot && _languages.enabled ? @"On device · Via English" : _idleNote;
 }
 
 - (void)cancelDownload {
     [_download cancel];
     _download = nil;
+    _downloading = nil;
     _downloadError = nil;
     [_progressTimer invalidate];
     _progressTimer = nil;
 }
 
+- (LanguageDownload *)newDownload { return LanguageDownload.new; }
+
 - (void)fetchSelection {
-    NSArray *packs = LanguageChoice.current.packs;
-    if (_download && packs.count >= _downloading.count &&
-        [[packs subarrayWithRange:NSMakeRange(0,_downloading.count)] isEqual:_downloading]) return;
+    LanguageChoice *choice = LanguageChoice.current;
+    BOOL speech = !choice.speechReady;
+    NSArray *packs = speech ? choice.speechPacks : choice.translationPacks;
+    // Changing a target during the speech download must not restart speech.
+    if (_download && [_downloading isEqual:packs]) return;
     [self cancelDownload];
-    if (!languagesReady()) {
+    if (speech || (choice.enabled && !choice.translationReady)) {
         _downloading = packs;
-        _download = LanguageDownload.new;
+        _download = [self newDownload];
         [_download start:packs completion:^(NSString *error) {
             [self cancelDownload];
             self.downloadError = error;
-            if (!error && ![packs isEqual:LanguageChoice.current.packs]) [self fetchSelection];
-            else [self refreshDownload];
+            if (speech && !error) [self fetchSelection];
+            else {
+                [self refreshDownload];
+                if (!error) post(Translate,0,nil);
+            }
         }];
         _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
             [self refreshDownload];
         }];
     }
     [self refreshDownload];
+}
+
+- (void)transfer:(id)sender {
+    if (_download) {
+        [self cancelDownload];
+        [self refreshDownload];
+    } else [self fetchSelection];
+}
+
+- (void)applySelection {
+    LanguageChoice *choice = LanguageChoice.current;
+    [choice save];
+    [self showChoice];
+    [self fetchSelection];
+    if (_languages.enabled) post(Language,[speechCodes() indexOfObject:choice.source],nil);
+    else post(Translate,0,nil);
+}
+
+- (void)showPage:(MenuPage *)page {
+    [page loadViewIfNeeded];
+    popover.contentViewController = page;
+    popover.contentSize = page.menuSize;
+}
+
+- (void)setupLanguages {
+    LanguageSetup *page = LanguageSetup.new;
+    page.finish = ^(LanguageChoice *draft) {
+        [self showPage:self];
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"Seen"];
+        if (draft) {
+            LanguageChoice *choice = LanguageChoice.current;
+            [choice chooseSource:draft.source];
+            choice.target = draft.target;
+            choice.enabled = draft.enabled;
+            [self applySelection];
+        }
+    };
+    [self showPage:page];
+}
+
+- (void)manageDownloads:(id)sender {
+    Downloads *page = Downloads.new;
+    page.finish = ^(BOOL setup) {
+        [self showChoice];
+        [self refreshDownload];
+        if (setup) [self setupLanguages];
+        else [self showPage:self];
+    };
+    [self showPage:page];
 }
 
 - (void)cancelClear {
@@ -328,13 +405,8 @@ static NSPopover *popover;
 }
 - (void)act:(NSControl *)control {
     NSUInteger kind = control.tag;
-    if (kind == Toggle && _download) {
-        [self cancelDownload];
-        [self refreshDownload];
-        return;
-    }
-    if (kind == Toggle && _languages.enabled && !languagesReady()) {
-        [self fetchSelection];
+    if (kind == Toggle && _languages.enabled && !speechReady()) {
+        [self transfer:control];
         return;
     }
     if (kind == Language || kind == Translate) {
@@ -344,12 +416,7 @@ static NSPopover *popover;
             choice.target = _targets.selectedItem.representedObject;
             choice.enabled = YES;
         } else choice.enabled = _translate.state == NSControlStateValueOn;
-        [choice save];
-        [self showChoice];
-        if (_languages.enabled) {
-            [self fetchSelection];
-            post(Language,[speechCodes() indexOfObject:choice.source],nil);
-        } else post(Translate,0,nil);
+        [self applySelection];
         return;
     }
     if (kind == Quit) { gc_stop(); [NSApp terminate:nil]; return; }
@@ -370,15 +437,19 @@ static NSPopover *popover;
 
 static Controls *controls;
 
-BOOL languagesReady(void) {
-    if (controls.download) return NO;
-    for (NSString *pack in LanguageChoice.current.packs) if (!packInstalled(pack)) return NO;
-    return YES;
+BOOL speechReady(void) {
+    return LanguageChoice.current.speechReady;
+}
+
+void showLanguageSetup(NSButton *anchor) {
+    if (!controls.languages.enabled || controls.download) return;
+    [controls setupLanguages];
+    if (!popover.shown) showControls(anchor);
 }
 
 void downloadLanguages(NSButton *anchor) {
     if (!popover.shown) showControls(anchor);
-    if (!controls.download) [controls fetchSelection];
+    if (popover.contentViewController == controls && !controls.download) [controls fetchSelection];
 }
 
 void confirmCopy(void) {
@@ -438,15 +509,10 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.languages.toolTip = live ? @"Stop captions to change language" : @"Type a language name in the menu";
     [controls showChoice];
     controls.translate.enabled = !starting && !finishing;
-    if (live && !translate) {
-        for (NSString *pack in requiredPacks(LanguageChoice.current.source,LanguageChoice.current.target))
-            if (!packInstalled(pack)) controls.translate.enabled = NO;
-    }
-    if (controls.languages.enabled) {
-        controls.idleNote = controls.note.stringValue;
-        controls.idleShortcut = controls.start.shortcut;
-        [controls refreshDownload];
-    }
+    if (!controls.languages.enabled && popover.contentViewController != controls) [controls showPage:controls];
+    controls.idleNote = controls.note.stringValue;
+    controls.idleShortcut = controls.start.shortcut;
+    [controls refreshDownload];
     controls.clipButton.enabled = controls.save.enabled = count > 0;
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];

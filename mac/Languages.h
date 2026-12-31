@@ -12,6 +12,12 @@ NSString *targetToken(NSString *target);
 NSString *packFolder(NSString *pack);
 BOOL packInstalled(NSString *pack);
 BOOL verifyPack(NSString *pack);
+uint64_t downloadBytes(NSArray<NSString *> *packs);
+NSString *packSize(uint64_t bytes);
+NSArray<NSString *> *installedPacks(void);
+NSString *packName(NSString *pack);
+uint64_t installedBytes(NSString *pack);
+BOOL removePack(NSString *pack, NSError **error);
 
 @interface LanguageDownload : NSObject
 @property (readonly) NSString *status;
@@ -27,5 +33,9 @@ BOOL verifyPack(NSString *pack);
 - (void)chooseSource:(NSString *)code;
 - (void)save;
 - (NSArray<NSString *> *)packs;
+- (NSArray<NSString *> *)speechPacks;
+- (NSArray<NSString *> *)translationPacks;
+- (BOOL)speechReady;
+- (BOOL)translationReady;
 - (NSArray<NSString *> *)targets;
 @end

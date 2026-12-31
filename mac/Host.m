@@ -604,7 +604,7 @@ uint64_t gc_target(void) {
     // IDs correspond to its English and Hebrew recognizers.
     return [speechCodes() indexOfObject:LanguageChoice.current.target];
 }
-bool gc_translating(void) { return LanguageChoice.current.enabled; }
+bool gc_translating(void) { return LanguageChoice.current.translationReady; }
 
 uint64_t gc_open(void) {
     @autoreleasepool {
@@ -660,11 +660,8 @@ uint64_t gc_open(void) {
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
         if (args.count == 2 && [args[1] isEqual:@"--listen"]) {
             post(Toggle,0,nil);
-        } else if (![defaults boolForKey:@"Seen"]) {
-            [defaults setBool:YES forKey:@"Seen"];
-            render(@"Choose your languages in the Glance menu.",@"",NO,saved%10,NO);
-            surface.mode = @"Glance";
-            surface.languages = @"";
+        } else if (![defaults boolForKey:@"Seen"] && ![defaults objectForKey:@"SpokenCode"] && ![defaults objectForKey:@"Options"]) {
+            dispatch_async(dispatch_get_main_queue(), ^{ showLanguageSetup(item.button); });
         }
         return saved;
     }
@@ -699,9 +696,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             }
         }
         if (finishing != stopping && stopping) gc_hide();
-        if (position != layout || language != lang || bilingual != showTranslation) {
-            LanguageChoice.current.enabled = showTranslation;
-            [LanguageChoice.current save];
+        if (position != layout) {
             [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
         }
         finishing = stopping;
@@ -721,7 +716,11 @@ Event gc_next(void) {
                 NSArray *event = events.firstObject;
                 [events removeObjectAtIndex:0];
                 Action action = [event[0] unsignedLongLongValue];
-                if (action == Toggle && !live && !starting && !languagesReady()) {
+                if (action == TranslationFailed) {
+                    LanguageChoice.current.enabled = NO;
+                    [LanguageChoice.current save];
+                }
+                if (action == Toggle && !live && !starting && !speechReady()) {
                     downloadLanguages(item.button);
                     continue;
                 }

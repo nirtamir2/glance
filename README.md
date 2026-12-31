@@ -12,8 +12,8 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The cu
 ## Quick start
 
 1. Download and unzip **Glance.zip**, then move Glance to Applications. This early release is signed locally and has no Apple notarization. macOS may block a downloaded copy. You can also build from source below.
-2. Open Glance and click the captions bubble in the menu bar. Choose **Preview** to watch a sample sentence stream into your chosen layout without starting audio capture.
-3. Choose **Spoken language** and, if needed, a **Translate to** language. For example, choose **Spanish** and turn on **English**. Wait for **Start captions**. You can change the spoken language while stopped.
+2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
+3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
 6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
@@ -24,11 +24,11 @@ If you see no captions, check System Settings → Privacy & Security → Screen 
 
 The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
 
-Choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
+In the menu bar, choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
 
 Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. Translation choices depend on the input. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
 
-The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. To reclaim space, quit Glance and remove unneeded pack folders there. Reselecting the language downloads a missing pack again.
+The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. While stopped, open **Manage downloads** to see storage used on your Mac, remove a pack with a second click, or revisit **Set up languages**. Speech files expand after download, so their size on disk may be larger. Removing a shared pack affects every language that uses it.
 
 ### Reading live captions
 
