@@ -134,7 +134,7 @@ static void checkReviewExit(BOOL inside, uint64_t now) {
         leftNotchAt = 0;
     } else if (!leftNotchAt) {
         leftNotchAt = now;
-    } else if (now - leftNotchAt >= 3000) {
+    } else if (now - leftNotchAt >= 2000) {
         post(ReviewExpired,leftNotchAt,nil);
         leftNotchAt = 0;
     }

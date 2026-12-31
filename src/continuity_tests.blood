@@ -123,15 +123,26 @@ test "a late translation and the next queued translation both get full reading t
     assert pace(mut s, 15001) == 1499 && s.cursor == 3
 }
 
-test "catch up gradually after five seconds without skipping or flashing" {
+test "catch up gradually after two seconds without skipping or flashing" {
     let s = Session { translate: false }
     let long = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen."
-    for i in 0..5 { feed(mut s, long, 0, true, 1000 + i) }
+    for i in 0..5 { feed(mut s, long, 0, true, 1000) }
     assert pace(mut s, 1000) == 3500
-    assert pace(mut s, 4500) == 3500 && s.cursor == 1
-    assert pace(mut s, 8000) == 2501 && s.cursor == 2
-    assert pace(mut s, 10501) == 1500 && s.cursor == 3
-    assert pace(mut s, 12001) == 0 && s.cursor == 4
+    assert pace(mut s, 4500) == 2750 && s.cursor == 1
+    assert pace(mut s, 7250) == 1500 && s.cursor == 2
+    assert pace(mut s, 8750) == 1500 && s.cursor == 3
+    assert pace(mut s, 10250) == 0 && s.cursor == 4
+}
+
+test "two seconds in the queue keeps normal reading time even with a late translation" {
+    let s = Session {}
+    feed(mut s, "Wait.", 0, true, 1000)
+    feed(mut s, "We can meet tomorrow at ten.", 0, true, 1100)
+    feed(mut s, "Thanks.", 0, true, 2000)
+    assert pace(mut s, 3100) == 1710 && s.cursor == 1
+    translated(mut s, s.lines[1].id, "אפשר להיפגש מחר בעשר.", 4000)
+    assert pace(mut s, 5709) == 1 && s.cursor == 1
+    assert pace(mut s, 5710) == 0 && s.cursor == 2
 }
 
 test "a long Hebrew translation starts its own reading clock" {
@@ -147,11 +158,11 @@ test "leaving scroll review follows speech received while away" {
     ingest(mut s, "First.\nSecond.", 0, true, false, 1000)
     resume(mut s, 2000)
     navigate(mut s, 21, true, 2100)
-    feed(mut s, "New words", 0, false, 5100)
+    feed(mut s, "New words", 0, false, 4100)
     assert s.held.text == "First."
-    leave_review(mut s, 2200, 5200)
+    leave_review(mut s, 2200, 4200)
     assert s.visible && !s.reviewing && !s.scroll_review && s.cursor == 2
-    assert s.entered == 5200 && s.lines[s.cursor].text == "New words"
+    assert s.entered == 4200 && s.lines[s.cursor].text == "New words"
 }
 
 test "after silence leave scroll review without replaying the last phrase" {
@@ -160,8 +171,8 @@ test "after silence leave scroll review without replaying the last phrase" {
     resume(mut s, 2000)
     navigate(mut s, 21, true, 2100)
     feed(mut s, "First.\nSecond.", 0, false, 4100)
-    translated(mut s, s.lines[0].id, "ראשון.", 5150)
-    leave_review(mut s, 2200, 5200)
+    translated(mut s, s.lines[0].id, "ראשון.", 4150)
+    leave_review(mut s, 2200, 4200)
     assert !s.visible && !s.reviewing && s.listening
     feed(mut s, "First.\nSecond.", 0, true, 5500)
     assert !s.visible && s.committed == 2

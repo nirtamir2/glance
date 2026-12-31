@@ -32,9 +32,9 @@ The first download contacts Hugging Face for the selected model files. Audio and
 
 ### Reading live captions
 
-The panel shows one phrase and its translation at a time, with space for two lines per language. Glance uses punctuation, speech pauses and word boundaries to split long sentences. When another phrase is waiting, you get 1.5 to 3.5 seconds to read the current phrase, depending on its length. A translation gets its reading time when it appears on screen. If a phrase waits more than five seconds, Glance shortens its reading time gradually, down to a minimum of 1.5 seconds. Phrases stay in order. During sustained fast speech you may fall behind.
+The panel shows one phrase and its translation at a time, with space for two lines per language. Glance uses punctuation, speech pauses and word boundaries to split long sentences. When another phrase is waiting, you get 1.5 to 3.5 seconds to read the current phrase, depending on its length. A translation gets its reading time when it appears on screen. If a phrase waits more than two seconds, Glance shortens its reading time gradually, down to a minimum of 1.5 seconds. Phrases stay in order. During sustained fast speech you may fall behind.
 
-Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After three seconds outside the notch, Glance returns to the latest words if speech continued, or hides the panel until someone speaks again. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
+Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After two seconds outside the notch, Glance returns to the latest words if speech continued, or hides the panel until someone speaks again. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
 
 New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
 

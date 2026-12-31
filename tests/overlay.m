@@ -143,19 +143,21 @@ static void testReviewExit(void) {
     reviewState = CanPause|Paused|ScrollReview;
     checkReviewExit(YES,1000);
     checkReviewExit(NO,1100);
-    checkReviewExit(NO,4099);
-    NSCAssert(!events.count && leftNotchAt==1100,@"Stay paused for three full seconds");
-    checkReviewExit(YES,4100);
+    checkReviewExit(NO,3099);
+    NSCAssert(!events.count && leftNotchAt==1100,@"Stay paused for two full seconds");
+    checkReviewExit(YES,3100);
     checkReviewExit(YES,8000);
     NSCAssert(!leftNotchAt && !events.count,@"Hovering cancels the pending return");
     checkReviewExit(NO,9000);
-    checkReviewExit(NO,12000);
+    checkReviewExit(NO,10999);
+    NSCAssert(!events.count,@"A second departure starts a fresh countdown");
+    checkReviewExit(NO,11000);
     NSCAssert(events.count==1 && [events[0][0] integerValue]==ReviewExpired &&
               [events[0][1] integerValue]==9000,@"Return uses the latest departure");
     [events removeAllObjects];
     checkReviewExit(NO,15000);
     reviewState = CanPause|Paused;
-    checkReviewExit(NO,18000);
+    checkReviewExit(NO,17000);
     NSCAssert(!events.count && !leftNotchAt,@"Manual pause stays paused");
     reviewState = CanPause|CanRewind;
 }

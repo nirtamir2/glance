@@ -201,8 +201,9 @@ priv fn reading_deadline(s: Session) -> u64 {
     let duration = std.num.clamp(450 + words * 210, 1500, 3500)
     // Recover half the excess queueing delay per phrase. Never flash
     // through a batch or take away the minimum reading time.
-    if s.entered > row.seen + 5000 {
-        duration -= std.num.min(duration - 1500, (s.entered - row.seen - 5000) / 2)
+    let catch_up_at = row.seen + 2000
+    if s.entered > catch_up_at {
+        duration -= std.num.min(duration - 1500, (s.entered - catch_up_at) / 2)
     }
     let deadline = start + duration
     if s.translate && row.guaranteed && row.requested == row.text && row.shown != row.text {
