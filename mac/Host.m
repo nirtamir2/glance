@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "CaptionStream.h"
 #import "Surface.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
@@ -7,6 +8,8 @@ typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static NSPanel *panel;
 static NSTextField *original, *translation;
+static CaptionStream *speechStream, *translationStream;
+static NSTimer *previewStep;
 static NSView *historyView;
 static CGFloat floatingOffset, primaryHeight, secondaryHeight;
 static NSView *body;
@@ -75,6 +78,8 @@ static void preparePanel(void) {
     translation = label(19,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A");
     secondaryHeight = sampleHeight(translation,@"א");
+    speechStream = [[CaptionStream alloc] initWithField:original translation:NO];
+    translationStream = [[CaptionStream alloc] initWithField:translation translation:YES];
     [body addSubview:original];
     [body addSubview:translation];
     historyView = NSView.new;
@@ -105,7 +110,15 @@ static void watchMenu(BOOL enabled) {
     }
 }
 
+static void resetStreams(void) {
+    [previewStep invalidate];
+    previewStep = nil;
+    [speechStream reset];
+    [translationStream reset];
+}
+
 void gc_hide(void) {
+    resetStreams();
     watchMenu(NO);
     [timeout invalidate];
     timeout = nil;
@@ -174,8 +187,9 @@ static CGFloat arrangeHistory(NSArray<NSString *> *rows, CGFloat inner) {
     return y + 17;
 }
 
-static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, BOOL reserve,
+static void render(NSString *text, NSString *he, BOOL stream, NSUInteger layout, BOOL reserve,
                    NSArray<NSString *> *history) {
+    if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSScreen *target = screen;
     if (layout == 0) {
@@ -189,7 +203,6 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, 
     CGFloat inner = width - 48;
     original.hidden = translation.hidden = history != nil;
     historyView.hidden = !history;
-    original.textColor = draft ? [NSColor colorWithWhite:0.89 alpha:1] : NSColor.whiteColor;
     CGFloat first = history ? 0 : fitLine(original,text,inner);
     CGFloat second = he.length ? fitLine(translation,he,inner) : 0;
     // Reserve a translation baseline before the model replies. A wrapped line
@@ -228,14 +241,50 @@ static void render(NSString *text, NSString *he, BOOL draft, NSUInteger layout, 
     historyView.frame = NSMakeRect(24,13,inner,h-26);
     original.frame = NSMakeRect(24,h-13-first,inner,first);
     translation.frame = NSMakeRect(24,13,inner,second);
+    if (stream) {
+        [speechStream update];
+        [translationStream update];
+    }
     [panel orderFrontRegardless];
     [timeout invalidate];
     if (history || starting) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
 }
 
-void gc_show(BYTES(text),BYTES(he),bool draft,uint64_t layout,bool reserve) {
-    @autoreleasepool { render(string(text,textLen),string(he,heLen),draft,layout,reserve,nil); }
+void gc_show(BYTES(text),BYTES(he),uint64_t layout,bool reserve) {
+    @autoreleasepool {
+        render(string(text,textLen),string(he,heLen),historyView.hidden,layout,reserve,nil);
+    }
+}
+
+// Preview runs only on explicit request. Changing a setting shows the complete
+// sample immediately, and starting a session cancels every remaining step.
+void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
+    @autoreleasepool {
+        resetStreams();
+        NSArray *english = @[@"Could we move", @"the meeting", @"to Thursday?"];
+        NSArray *hebrew = @[@"נוכל להעביר", @"את הפגישה", @"ליום חמישי?"];
+        NSArray *phrases = lang == 1 ? hebrew : english;
+        BOOL reserve = lang != 1 && translate;
+        NSUInteger count = phrases.count + (reserve ? 1 : 0);
+        BOOL animate = play && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        void (^show)(NSUInteger) = ^(NSUInteger step) {
+            NSArray *prefix = [phrases subarrayWithRange:NSMakeRange(0, MIN(step,phrases.count))];
+            NSString *second = reserve && step == count ? [hebrew componentsJoinedByString:@" "] : @"";
+            render([prefix componentsJoinedByString:@" "],second,animate,layout,reserve,nil);
+        };
+        show(animate ? 1 : count);
+        if (!animate) return;
+        __block NSUInteger step = 1;
+        previewStep = [NSTimer scheduledTimerWithTimeInterval:.48 repeats:YES block:^(NSTimer *timer) {
+            step = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? count : step + 1;
+            show(step);
+            if (step == count) {
+                [timer invalidate];
+                previewStep = nil;
+            }
+        }];
+    }
 }
 
 void gc_history(BYTES(rows),uint64_t layout) {

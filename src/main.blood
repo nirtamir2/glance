@@ -11,7 +11,8 @@ priv extern service Mac {
     fn next() -> Event = "gc_next"
     fn read(mut bytes: [u8]) -> u64 = "gc_read"
     fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64) = "gc_status"
-    fn show(text: [u8], second: [u8], draft: bool, position: u64, reserve: bool) = "gc_show"
+    fn show(text: [u8], second: [u8], position: u64, reserve: bool) = "gc_show"
+    fn preview(position: u64, language: u64, translate: bool, play: bool) = "gc_preview"
     fn history(rows: [u8], position: u64) = "gc_history"
     fn hide() = "gc_hide"
     fn start(lang: u64) = "gc_start"
@@ -31,15 +32,11 @@ priv fn payload() -> str needs { Mac } {
 priv fn display(s: Session) needs { Mac } {
     if s.reviewing || s.starting || s.stopping { return }
     if s.previewing {
-        if s.language == 1 {
-            Mac.show("נוכל להעביר את הפגישה ליום חמישי?", "", false, s.position, false)
-        } else {
-            Mac.show("Could we move the meeting to Thursday?", if s.translate { "נוכל להעביר את הפגישה ליום חמישי?" } else { "" }, false, s.position, s.translate)
-        }
+        Mac.preview(s.position, s.language, s.translate, false)
     } else if !s.visible { Mac.hide() }
     else {
         let he = if s.translate { s.current.hebrew.clone() } else { "" }
-        Mac.show(s.current.text, he, !s.previous.is_empty(), s.position, s.translate && s.current.source == 0)
+        Mac.show(s.current.text, he, s.position, s.translate && s.current.source == 0)
     }
 }
 
@@ -71,9 +68,9 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
             Mac.request(s.current.text, s.serial, false)
         }
         display(s)
-    } else if e.kind == 5 && !s.listening && !s.starting {
+    } else if e.kind == 5 && !s.listening && !s.starting && !s.stopping {
         s.previewing = true
-        display(s)
+        Mac.preview(s.position, s.language, s.translate, true)
     } else if e.kind == 6 || e.kind == 7 {
         Mac.export_text(transcript(s), e.kind == 7)
     } else if e.kind == 8 {

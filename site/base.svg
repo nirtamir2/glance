@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 28" fill="none">
+  <defs>
+    <linearGradient id="metal">
+      <stop stop-color="#25252b"/>
+      <stop offset=".003" stop-color="#96969c"/>
+      <stop offset=".009" stop-color="#4e4e55"/>
+      <stop offset=".018" stop-color="#242429"/>
+      <stop offset=".04" stop-color="#55555c"/>
+      <stop offset=".19" stop-color="#68686e"/>
+      <stop offset=".41" stop-color="#4c4c53"/>
+      <stop offset=".7" stop-color="#44444a"/>
+      <stop offset=".93" stop-color="#55555d"/>
+      <stop offset=".981" stop-color="#47474e"/>
+      <stop offset=".99" stop-color="#212126"/>
+      <stop offset=".996" stop-color="#8c8c91"/>
+      <stop offset="1" stop-color="#35353b"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#f2f1ff" stop-opacity=".47"/>
+      <stop offset=".07" stop-color="#fff" stop-opacity=".08"/>
+      <stop offset=".48" stop-color="#000" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#060609" stop-opacity=".18"/>
+      <stop offset=".8" stop-color="#08080b" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#020205" stop-opacity=".95"/>
+    </linearGradient>
+    <linearGradient id="cut">
+      <stop stop-color="#141417"/>
+      <stop offset=".05" stop-color="#303036"/>
+      <stop offset=".2" stop-color="#49494e"/>
+      <stop offset=".8" stop-color="#414146"/>
+      <stop offset=".965" stop-color="#29292f"/>
+      <stop offset="1" stop-color="#101013"/>
+    </linearGradient>
+    <path id="deck" d="M2 0h996q2 0 2 2v9c0 7-19 13-44 13H44C19 24 0 18 0 11V2Q0 0 2 0Z"/>
+  </defs>
+  <path fill="#111116" d="M70 23h80l-4 5H75zm780 0h80l-5 5h-71z"/>
+  <use href="#deck" fill="url(#metal)"/>
+  <use href="#deck" fill="url(#edge)"/>
+  <path d="M422 0c0 7 4 10 12 10h132q12 0 12-10" fill="url(#cut)" stroke="#fff" stroke-opacity=".21" stroke-width=".9"/>
+</svg>

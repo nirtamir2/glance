@@ -6,6 +6,23 @@ const hebrew = document.querySelector('#he')
 const english = document.querySelector('#en')
 const note = document.querySelector('#demo-note')
 const instructions = note.textContent
+const stage = document.querySelector('.stage')
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const meter = document.querySelectorAll('.meter path')
+const signals = document.querySelectorAll('.signal')
+
+function settle() {
+  stage.classList.remove('opening', 'replay')
+}
+stage.addEventListener('animationend', event => {
+  if (event.animationName === 'unfold') settle()
+})
+if (reducedMotion.matches) settle()
+reducedMotion.addEventListener('change', () => {
+  settle()
+  resetMeter()
+  finishWords()
+})
 
 // Let the longest recorded pair size its own grid rows at every zoom level.
 // Replacing a draft never moves a bottom-anchored caption or its translation.
@@ -14,15 +31,24 @@ for (const field of [english, hebrew]) {
   sample.id = field.id + '-size'
   sample.setAttribute('aria-hidden', 'true')
   captions.appendChild(sample)
+  field.replaceChildren()
+  updateWords(field, sample.textContent, false)
 }
 
 // Keyboard changes are immediate. Only a pointer can opt into movement.
-document.addEventListener('pointerdown', () => document.body.classList.add('pointer'), true)
-document.addEventListener('keydown', () => document.body.classList.remove('pointer'), true)
+document.addEventListener('pointerdown', () => {
+  settle()
+  document.body.classList.add('pointer')
+}, true)
+document.addEventListener('keydown', () => {
+  settle()
+  document.body.classList.remove('pointer')
+}, true)
 
 for (const button of buttons) button.onclick = event => {
+  settle()
   for (const other of buttons) other.setAttribute('aria-pressed', String(button === other))
-  const shouldMove = event.detail > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const shouldMove = event.detail > 0 && !reducedMotion.matches
   screenView.classList.toggle('moving', shouldMove && button.dataset.place !== screenView.dataset.mode)
   screenView.dataset.mode = button.dataset.place
   const floating = button.dataset.place === 'float'
@@ -82,14 +108,15 @@ captions.onkeydown = event => {
 }
 
 // An edited replay of Glance's local recognition trace, synced to the media
-// clock. Skip unstable hypotheses and keep the actual three final captions.
+// clock. Include the recognizer's real “one” → “call” correction.
 const cues = [
   [0, 'Listening…'],
   [0.68, 'Could we move'],
+  [1.00, 'Could we move the meeting'],
   [1.32, 'Could we move the meeting to'],
   [2.56, 'Could we move the meeting to Thursday?'],
   [3.48, 'Could we move the meeting to Thursday?', 'נוכל להעביר את הפגישה ליום חמישי?'],
-  [4.48, 'I have another'],
+  [4.48, 'I have another one.'],
   [4.8, 'I have another call.'],
   [5.48, 'I have another call.', 'יש לי שיחה נוספת.'],
   [6.2, 'On Wednesday'],
@@ -117,19 +144,59 @@ const bars = levels.map((height, i) => {
   wave.appendChild(bar)
   return bar
 })
-let activeCue, frame, played = 0
+let activeCue, frame, meterIndex, played = 0
+
+// Keep both ends of a corrected phrase in place. Words are present from
+// the first frame, even when several arrive in one recognition update.
+function updateWords(field, text, animate) {
+  const words = text.match(/\S+/gu) || []
+  const nodes = field.children
+  let first = 0, end = nodes.length, nextEnd = words.length
+  while (first < end && first < nextEnd && nodes[first].textContent.trim() === words[first]) first++
+  while (end > first && nextEnd > first && nodes[end - 1].textContent.trim() === words[nextEnd - 1]) {
+    end--
+    nextEnd--
+  }
+  while (end > first) nodes[--end].remove()
+  const anchor = nodes[first] || null
+  for (let i = first; i < nextEnd; i++) {
+    const span = document.createElement('span')
+    span.textContent = (i ? ' ' : '') + words[i]
+    if (animate) {
+      span.className = 'incoming'
+      if (field === english) span.style.animationDelay = Math.min(i - first, 2) * 32 + 'ms'
+    }
+    field.insertBefore(span, anchor)
+  }
+  if (anchor && (!first || !nextEnd)) anchor.textContent = (nextEnd ? ' ' : '') + words[nextEnd]
+}
+
+function finishWords() {
+  for (const word of captions.querySelectorAll('.incoming')) word.classList.remove('incoming')
+}
+
+function resetMeter() {
+  meterIndex = undefined
+  for (const path of meter) path.style.removeProperty('transform')
+  for (const signal of signals) {
+    signal.style.removeProperty('scale')
+    signal.style.removeProperty('opacity')
+  }
+}
 seek.oninput = () => {
+  finishWords()
   demo.currentTime = seek.valueAsNumber
-  sync()
+  sync(false)
   if (demo.paused) updatePlayer()
 }
 
-function sync() {
+function sync(stream = false) {
   const cue = cues.findLast(c => c[0] <= demo.currentTime)
   if (cue !== activeCue) {
     activeCue = cue
-    english.textContent = cue[1]
-    hebrew.textContent = cue[2] || ''
+    const animate = stream && !demo.seeking && !reducedMotion.matches && cue !== cues[0]
+    updateWords(english, cue[1], animate)
+    updateWords(hebrew, cue[2] || '', animate)
     constrainPosition()
   }
   const progress = Math.min(9, Math.round(demo.currentTime * 10) / 10)
@@ -137,6 +204,21 @@ function sync() {
   const nextBar = Math.round(progress / 9 * bars.length)
   while (played < nextBar) bars[played++].setAttribute('fill', 'var(--lilac)')
   while (played > nextBar) bars[--played].setAttribute('fill', 'currentColor')
+  // Reuse the recording's peaks for the waves and meter. Update
+  // once per audio slice, independently of caption updates.
+  const index = Math.floor(demo.currentTime / .15)
+  if (index !== meterIndex && !demo.paused && !reducedMotion.matches) {
+    meterIndex = index
+    const amplitude = (levels[index] || 0) / 32
+    for (const signal of signals) {
+      signal.style.scale = '1 ' + (.76 + amplitude * .62)
+      signal.style.opacity = .48 + amplitude * .52
+    }
+    meter.forEach((path, i) => {
+      const peak = levels[index + i - 2] || 3
+      path.style.transform = 'scaleY(' + (0.15 + peak / 36) + ')'
+    })
+  }
   const time = '0:0' + (demo.ended ? 9 : Math.min(9, Math.floor(demo.currentTime))) + ' / 0:09'
   if (elapsed.textContent !== time) {
     elapsed.textContent = time
@@ -144,7 +226,7 @@ function sync() {
   }
 }
 function tick() {
-  sync()
+  sync(true)
   if (!demo.paused) frame = requestAnimationFrame(tick)
 }
 function updatePlayer() {
@@ -157,20 +239,27 @@ function updatePlayer() {
     button.querySelector('span').textContent = playing ? 'Pause demo' : finished ? 'Replay demo' : demo.currentTime ? 'Resume demo' : 'Play demo'
   }
   if (playing) tick()
-  else if (demo.currentTime) sync()
+  else {
+    finishWords()
+    resetMeter()
+    if (demo.currentTime) sync()
+  }
 }
 for (const event of ['playing', 'pause', 'ended']) demo.addEventListener(event, updatePlayer)
 demo.addEventListener('seeked', () => {
   sync()
   if (demo.paused) updatePlayer()
 })
-for (const button of players) button.onclick = async () => {
+for (const button of players) button.onclick = async event => {
   if (button.classList.contains('try')) {
     document.querySelector('#preview').scrollIntoView({block: 'center'})
     document.querySelector('.play').focus({preventScroll:true})
   }
   if (!demo.paused) return demo.pause()
   if (demo.ended || demo.currentTime >= seek.max) demo.currentTime = 0
+  if (event.detail && !demo.currentTime && !reducedMotion.matches && screenView.matches('[data-mode=notch]:not(.moving)')) {
+    stage.classList.add('opening', 'replay')
+  }
   error.hidden = true
   try {
     await demo.play()

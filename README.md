@@ -12,13 +12,17 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The ap
 ## Quick start
 
 1. Download and unzip **Glance.zip**, then move Glance to Applications. This early release is signed locally and has no Apple notarization. macOS may block a downloaded copy. You can also build from source below.
-2. Open Glance and click the captions bubble in the menu bar. Choose **Preview** to try the layout without starting audio capture.
+2. Open Glance and click the captions bubble in the menu bar. Choose **Preview** to watch a sample sentence stream into your chosen layout without starting audio capture.
 3. Choose **English**, **Hebrew**, or **Auto · EN + HE**. The Hebrew translation switch applies to English speech. You can change the spoken language while stopped.
 4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
 5. **Missed a word?** Hold **⌥⌘B** or press and hold **Look Back** in the menu bar to see the last three completed captions. Listening continues. Release to return to live captions. The shortcut is registered only while listening.
 6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
 
 If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+
+### Reading live captions
+
+New words appear immediately and brighten over 160 ms. When the recognizer revises a word, only the correction brightens. Hebrew translations appear together, aligned to the right. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
 
 ### Placement
 
