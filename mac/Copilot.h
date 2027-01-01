@@ -8,10 +8,13 @@
 - (void)save;
 @end
 
+typedef void (^ReplyProgress)(NSString *text);
 typedef void (^ReplyCompletion)(NSString *answer, NSString *error);
 @interface ReplyRequest : NSObject
-- (void)start:(ReplyModel *)model context:(NSString *)context language:(NSString *)language
-    translateTo:(NSString *)target completion:(ReplyCompletion)completion;
++ (void)prepare:(ReplyModel *)model;
++ (instancetype)requestForModel:(ReplyModel *)model;
+- (void)start:(NSString *)context language:(NSString *)language
+    progress:(ReplyProgress)progress completion:(ReplyCompletion)completion;
 - (void)cancel;
 @end
 
@@ -24,7 +27,8 @@ NSString *replyExecutable(NSString *provider);
 @property BOOL active;
 @end
 
+typedef NS_ENUM(NSUInteger, ReplyState) { ReplyWaiting, ReplyStreaming, ReplyReady, ReplyFailed };
 @interface ReplyLine : NSView
 - (void)clear;
-- (CGFloat)show:(NSString *)answer translation:(NSString *)translation pending:(BOOL)pending width:(CGFloat)width;
+- (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state width:(CGFloat)width;
 @end

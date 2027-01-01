@@ -43,7 +43,8 @@ static ReplyButton *replyButton;
 static ReplyLine *replyLine;
 static ReplyRequest *reply;
 static NSString *suggestion, *meaning;
-static BOOL resumeAfterReply, replyPending, sampleReady;
+static BOOL resumeAfterReply, sampleReady;
+static ReplyState replyState;
 static NSTimeInterval replyPressed;
 static void toggleReply(void);
 static void updateReplyShortcut(void);
@@ -171,6 +172,11 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
     BOOL bypass = inside && (flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagCommand);
     BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
     if (surface.docked) panel.ignoresMouseEvents = (!panel.scrollEnabled && !surface.replyButton) || bypass;
+    if (!surface.docked && !surface.floating) {
+        NSPoint point = [panel convertPointFromScreen:cursor];
+        panel.ignoresMouseEvents = bypass || replyLine.hidden || replyState != ReplyReady ||
+                                   !NSPointInRect(point,replyLine.frame);
+    }
     liveButton.hidden = !surface.docked || !reading || reveal || resumeAfterReply;
     replyButton.hidden = !surface.replyButton || reveal;
     BOOL hint = inside && !bypass && panel.scrollEnabled && !reading && (reviewState & CanRewind);
@@ -300,7 +306,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // The panel never measures its size from a draft, translation or history.
     CGFloat first = primaryHeight, second = dual ? secondaryHeight : 0;
     CGFloat insetY = 10;
-    CGFloat extra = reply ? [replyLine show:suggestion translation:dual ? meaning : nil pending:replyPending width:inner] : 0;
+    CGFloat extra = reply ? [replyLine show:suggestion translation:dual ? meaning : nil state:replyState width:inner] : 0;
     CGFloat h = first + second + 2*insetY + (dual ? 4 : 0) + extra;
     CGFloat center = cameraInset ? NSMidX(target.frame) : NSMidX(area);
     CGFloat x = round(center - width/2);
@@ -341,7 +347,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if ([choice.source isEqual:@"auto"]) from = compact ? @"AUTO" : rtl ? @"HE" : @"EN";
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
     surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@  →  %@",from,to] : from;
-    watchMenu(inset > 0);
+    watchMenu(inset > 0 || (reply && !surface.floating));
     surface.needsDisplay = YES;
     if (dock) {
         BOOL animate = !keyboardAction && !reading && (live || starting || stream) &&
@@ -371,7 +377,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
     }
     panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
-    if (dock) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+    if (dock || reply) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
     [timeout invalidate];
     if (reply || reading || starting || advance) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
@@ -455,7 +461,9 @@ static void redrawReply(void) {
 
 static void dismissReply(void) {
     BOOL resume = resumeAfterReply;
+    BOOL interrupted = reply && (replyState == ReplyWaiting || replyState == ReplyStreaming);
     clearReply();
+    if (interrupted) updateReplyShortcut();
     if (resume) post(ReturnToLive,0,nil);
     else redrawReply();
 }
@@ -470,6 +478,7 @@ static void toggleReply(void) {
 
 static void updateReplyShortcut(void) {
     BOOL enabled = (live || sampleReady) && !finishing && ReplyModel.current.enabled;
+    [ReplyRequest prepare:enabled ? ReplyModel.current : nil];
     if (enabled && !suggestKey) {
         if (RegisterEventHotKey(kVK_ANSI_A,optionKey|cmdKey,(EventHotKeyID){'Glnc',3},
                                GetApplicationEventTarget(),0,&suggestKey) != noErr) suggestKey = NULL;
@@ -496,30 +505,28 @@ void gc_suggest(BYTES(context),bool resume) {
 
 static void beginReply(NSString *context, BOOL resume) {
     resumeAfterReply = resume;
-    reply = ReplyRequest.new;
+    reply = [ReplyRequest requestForModel:ReplyModel.current];
     if (RegisterEventHotKey(kVK_Escape,0,(EventHotKeyID){'Glnc',4},
                            GetApplicationEventTarget(),0,&escapeKey) != noErr) escapeKey = NULL;
     LanguageChoice *choice = LanguageChoice.current;
     NSString *source = [choice.source isEqual:@"auto"] ?
         (rightToLeft(original.stringValue) ? @"he" : @"en") : choice.source;
     NSString *targetCode = choice.target;
-    NSString *target = bilingual && ![speechBase(source) isEqual:targetCode] ? targetNames()[targetCode] : nil;
+    BOOL translate = bilingual && ![speechBase(source) isEqual:targetCode] && targetNames()[targetCode];
     suggestion = [NSString stringWithFormat:@"Asking %@…",ReplyModel.current.provider];
-    replyPending = YES;
+    replyState = ReplyWaiting;
     redrawReply();
-    [reply start:ReplyModel.current context:context language:speechName(source)
-        translateTo:target completion:^(NSString *answer,NSString *error) {
-            replyPending = NO;
-            NSArray *lines = [[answer componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
-                filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *line, NSDictionary *bindings) {
-                    return [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length != 0;
-                }]];
-            NSString *line = lines.firstObject;
-            if ([line isEqual:original.stringValue]) error = @"The model repeated the question. Try a different model.";
-            suggestion = error ?: line;
-            meaning = !error && target && lines.count > 1 ? lines[1] : nil;
+    [reply start:context language:speechName(source) progress:^(NSString *text) {
+            if ([suggestion isEqual:text]) return;
+            replyState = ReplyStreaming;
+            suggestion = text;
             redrawReply();
-            if (target && !error && !meaning.length) {
+        } completion:^(NSString *answer,NSString *error) {
+            if ([answer isEqual:original.stringValue]) error = @"The model repeated the question. Try a different model.";
+            suggestion = error ?: answer;
+            replyState = error ? ReplyFailed : ReplyReady;
+            redrawReply();
+            if (translate && !error) {
                 ReplyRequest *request = reply;
                 translateReply(suggestion,source,targetCode,^(NSString *text) {
                     if (reply != request || !text.length) return;
@@ -527,6 +534,7 @@ static void beginReply(NSString *context, BOOL resume) {
                     redrawReply();
                 });
             }
+            if (!error && !finishing && (live || sampleReady)) [ReplyRequest prepare:ReplyModel.current];
         }];
 }
 
@@ -623,7 +631,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
 static GlanceDelegate *host;
 
 @implementation GlanceDelegate
-- (void)applicationWillTerminate:(NSNotification *)notification { clearReply(); }
+- (void)applicationWillTerminate:(NSNotification *)notification { clearReply(); [ReplyRequest prepare:nil]; }
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);

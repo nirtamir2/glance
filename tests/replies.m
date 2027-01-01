@@ -9,7 +9,35 @@ void translateReply(NSString *text, NSString *source, NSString *target, void (^d
     finishTranslation = done;
 }
 
+// Exercise the actual hit target, including clicks directly over the label.
+static void clickReplyRow(ReplyRow *row) {
+    NSPoint point = [row convertPoint:NSMakePoint(65,NSMidY(row.bounds)) toView:nil];
+    NSCAssert([surface hitTest:point] == row && !panel.ignoresMouseEvents,@"Row receives clicks");
+    NSEvent *(^mouse)(NSEventType) = ^NSEvent *(NSEventType type) {
+        return [NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+    };
+    NSEvent *down = mouse(NSEventTypeLeftMouseDown);
+    [NSApp postEvent:mouse(NSEventTypeLeftMouseUp) atStart:YES];
+    [panel sendEvent:down];
+    // Some AppKit versions track the release inside mouseDown:.
+    NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:NSDate.distantPast
+                                        inMode:NSDefaultRunLoopMode dequeue:YES];
+    if (up) [panel sendEvent:up];
+}
+
 static void testReplies(void) {
+    // Split the first character across HTTP/pipe reads, then coalesce two events.
+    ReplyStream *stream = ReplyStream.new;
+    NSMutableString *decoded = NSMutableString.string;
+    stream.event = ^(NSDictionary *event) { [decoded appendString:event[@"text"]]; };
+    NSData *bytes = [@"{\"text\":\"¿\"}\n{\"text\":\"Qué?\"}\n" dataUsingEncoding:NSUTF8StringEncoding];
+    [stream consume:[bytes subdataWithRange:NSMakeRange(0,10)]];
+    NSCAssert(!decoded.length,@"Wait for a complete event");
+    [stream consume:[bytes subdataWithRange:NSMakeRange(10,bytes.length-10)]];
+    NSCAssert([decoded isEqual:@"¿Qué?"],@"Preserve UTF-8 and ordering");
+    replyTestBoard = NSPasteboard.pasteboardWithUniqueName;
+    [replyTestBoard setString:@"Existing clipboard" forType:NSPasteboardTypeString];
     ReplyModel *model = ReplyModel.current;
     model.provider = @"Codex";
     model.model = @"test-model";
@@ -41,11 +69,25 @@ static void testReplies(void) {
     NSString *fixture = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString *script = @"#!/bin/sh\n"
         "case \"$*\" in *jueves*) exit 7;; esac\n"
-        "grep -q 'jueves' || exit 8\n"
-        "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"¿A qué hora te viene bien?\\nWhat time works for you?\"}}'\n";
+        "while IFS= read -r line; do\n"
+        "    case \"$line\" in\n"
+        "        *initialize\\\"*) echo '{\"id\":1,\"result\":{}}';;\n"
+        "        *config*/read*) echo '{\"id\":2,\"result\":{\"config\":{\"mcp_servers\":{\"dummy\":{}}}}}';;\n"
+        "        *thread*start*dummy*|*dummy*thread*start*) echo '{\"id\":3,\"result\":{\"thread\":{\"id\":\"t\"}}}';;\n"
+        "        *jueves*)\n"
+        "            echo '{\"method\":\"item/started\",\"params\":{\"threadId\":\"t\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"phase\":\"final_answer\"}}}'\n"
+        "            echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t\",\"itemId\":\"other\",\"delta\":\"hidden\"}}'\n"
+        "            echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t\",\"itemId\":\"m\",\"delta\":\"¿A qué hora\"}}'\n"
+        "            case \"$line\" in *hold*) read -r release;; esac\n"
+        "            echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"t\",\"item\":{\"id\":\"m\",\"type\":\"agentMessage\",\"text\":\"¿A qué hora te viene bien?\"}}}'\n"
+        "            ;;\n"
+        "    esac\n"
+        "done\n";
     NSCAssert([script writeToFile:fixture atomically:YES encoding:NSUTF8StringEncoding error:nil],@"Write fixture");
     [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions:@0700} ofItemAtPath:fixture error:nil];
     replyTestPath = fixture;
+    [ReplyRequest prepare:model];
+    ReplyRequest *prepared = standby;
     CopilotSettings *settings = CopilotSettings.new;
     [settings.provider selectItemWithTitle:@"Codex"];
     settings.toggle.state = YES;
@@ -59,11 +101,37 @@ static void testReplies(void) {
     gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),true,0);
     CGFloat top = NSMaxY(panel.frame);
     CGFloat y = NSMinY(panel.frame)+NSMaxY(original.superview.frame);
+    model.instructions = @"hold";
     gc_suggest(UTF8(q),true);
-    NSCAssert(reply && replyPending && !replyLine.hidden && !timeout,@"Reply holds the question");
+    NSCAssert(reply == prepared && !standby && replyState == ReplyWaiting && !replyLine.hidden && !timeout,@"Reply holds the question");
     snap(surface,@"build/reply-pending.png");
-    for (int i=0;replyPending && i<12;i++) pumpReplyEvents();
-    NSCAssert([suggestion containsString:@"hora"] && [meaning containsString:@"time"],@"Bilingual result %@",suggestion);
+    ReplyRow *answer = replyLine.subviews.firstObject, *translated = replyLine.subviews.lastObject;
+    for (int i=0;replyState == ReplyWaiting && i<12;i++) pumpReplyEvents();
+    NSCAssert(replyState == ReplyStreaming && [suggestion isEqual:@"¿A qué hora"],@"Read the first words before the final answer %@",suggestion);
+    [answer performClick:nil];
+    NSCAssert(!answer.enabled && [[replyTestBoard stringForType:NSPasteboardTypeString] isEqual:@"Existing clipboard"],
+              @"A partial reply cannot overwrite the clipboard");
+    snap(surface,@"build/reply-streaming.png");
+    [reply send:@{@"release":@YES}];
+    model.instructions = nil;
+    for (int i=0;replyState < ReplyReady && i<12;i++) pumpReplyEvents();
+    NSCAssert(replyState == ReplyReady && finishTranslation && !meaning && answer.enabled,@"Reply ready before translation %@",suggestion);
+    [answer mouseEntered:NSApp.currentEvent];
+    snap(surface,@"build/reply-hover.png");
+    clickReplyRow(answer);
+    NSCAssert(reply && !events.count && answer.feedback && [[replyTestBoard stringForType:NSPasteboardTypeString]
+        isEqual:@"¿A qué hora te viene bien?"],@"Click copies just the answer without dismissing");
+    finishTranslation(@"What time works for you?");
+    NSCAssert(answer.feedback && translated.enabled,@"Late translation keeps confirmation visible");
+    snap(surface,@"build/reply-copied.png");
+    [answer mouseExited:NSApp.currentEvent];
+    clickReplyRow(translated);
+    NSCAssert(reply && !events.count && [[replyTestBoard stringForType:NSPasteboardTypeString] isEqual:meaning],
+        @"The translation copies independently");
+    NSCAssert(!answer.feedback && translated.feedback,@"Only the last copy is confirmed");
+    [translated.feedback fire];
+    NSCAssert(!answer.feedback && !translated.feedback,@"Confirmation is temporary");
+    finishTranslation = nil;
     NSCAssert(NSMaxY(panel.frame)==top && NSMinY(panel.frame)+NSMaxY(original.superview.frame)==y,
         @"Growing beneath doesn't move captions");
     NSCAssert(!NSIntersectsRect(liveButton.frame,replyButton.frame) && liveButton.hidden,@"Only the reply arrow is needed");
@@ -72,7 +140,11 @@ static void testReplies(void) {
     [replyButton performClick:nil];
     NSCAssert(!reply && [events.lastObject[0] integerValue]==ReturnToLive,@"Dismiss returns to live");
     [events removeAllObjects];
+    model.instructions = @"hold";
     gc_suggest(UTF8(q),false);
+    for (int i=0;replyState == ReplyWaiting && i<12;i++) pumpReplyEvents();
+    NSCAssert(replyState == ReplyStreaming,@"Cancellation during streaming");
+    model.instructions = nil;
     dismissReply();
     pumpReplyEvents();
     NSCAssert(!reply && !suggestion && replyLine.hidden && !events.count,@"Cancelled. Preserve manual pause");
@@ -89,17 +161,31 @@ static void testReplies(void) {
     NSCAssert(!replyButton.hidden && !panel.ignoresMouseEvents && !reply,@"Preview waits for a click");
     [replyButton performClick:nil];
     NSCAssert(reply && !timeout,@"Preview uses the sample without audio");
-    for (int i=0;replyPending && i<12;i++) pumpReplyEvents();
-    NSCAssert([suggestion containsString:@"hora"] && [meaning containsString:@"time"],@"Sample answer");
+    for (int i=0;replyState < ReplyReady && i<12;i++) pumpReplyEvents();
+    NSCAssert([suggestion containsString:@"hora"] && finishTranslation,@"Sample answer");
+    finishTranslation = nil;
     dismissReply();
     model.provider = @"Claude Code";
-    NSString *oneLine = @"#!/bin/sh\ncat >/dev/null\nprintf '¿A qué hora?\\n'\n";
+    NSString *oneLine = @"#!/bin/sh\n"
+        "read -r line\n"
+        "echo '{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"¿A qué\"}}}'\n"
+        "echo '{\"type\":\"result\",\"result\":\"¿A qué hora?\"}'\n";
     NSCAssert([oneLine writeToFile:fixture atomically:NO encoding:NSUTF8StringEncoding error:nil],@"Short response");
     [replyButton performClick:nil];
-    for (int i=0;replyPending && i<12;i++) pumpReplyEvents();
-    NSCAssert(finishTranslation && !meaning && [suggestion containsString:@"hora"], @"Translate a missing second line locally");
+    for (int i=0;replyState < ReplyReady && i<12;i++) pumpReplyEvents();
+    NSCAssert(finishTranslation && !meaning && [suggestion containsString:@"hora"], @"Translate locally after the reply");
     finishTranslation(@"At what time?");
     NSCAssert([meaning isEqual:@"At what time?"],@"Local translation appears");
+    for (NSUInteger layout=1;layout<=2;layout++) {
+        render(q,other,NO,layout,YES);
+        NSPoint point = [panel convertPointToScreen:NSMakePoint(NSMidX(replyLine.frame),NSMidY(replyLine.frame))];
+        revealMenuAt(point,0);
+        NSCAssert(!panel.ignoresMouseEvents,@"Can copy outside the notch");
+        revealMenuAt(point,NSEventModifierFlagOption);
+        NSCAssert(panel.ignoresMouseEvents,@"Option passes through the answer");
+        revealMenuAt(NSZeroPoint,0);
+        NSCAssert(panel.ignoresMouseEvents,@"Rest of caption remains click-through");
+    }
     gc_hide();
     finishTranslation(@"Late translation");
     finishTranslation = nil;
@@ -107,6 +193,14 @@ static void testReplies(void) {
     NSCAssert(!sampleReady && !suggestKey && !escapeKey,@"Shortcuts released after preview");
     [NSFileManager.defaultManager removeItemAtPath:fixture error:nil];
     replyTestPath = nil;
+    NSCAssert(!standby,@"No provider left running after preview");
+    // Missing provider errors must never become copyable.
+    gc_preview(0,[speechCodes() indexOfObject:@"es"],YES,NO);
+    [replyButton performClick:nil];
+    NSCAssert(replyState == ReplyFailed && !answer.enabled && !translated.enabled,@"Noninteractive failure");
+    gc_hide();
+    [replyTestBoard releaseGlobally];
+    replyTestBoard = nil;
     model.enabled = NO;
     live = bilingual = NO;
     reviewState = 0;

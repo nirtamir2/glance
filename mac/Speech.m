@@ -70,8 +70,7 @@ void gc_prepare_translation(void) {
     dispatch_async(translationQueue(), ^{ @autoreleasepool { prepareRoute(packs); } });
 }
 
-// Smaller models sometimes return just the spoken reply. Reuse the selected
-// language pack without altering the caption queue's latest draft token.
+// Translate the completed reply without altering the caption queue's latest draft token.
 void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
     dispatch_async(translationQueue(), ^{
         NSString *translation = translateText(text,source,target,true);
