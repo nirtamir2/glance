@@ -82,9 +82,11 @@ To read at your own pace, open **Transcript** and scroll up or choose **Pause sc
 
 ### Placement
 
-- **Notch** shows the audio source and languages beside the camera while listening. The first words expand the panel. After six seconds of silence it folds back to the listening strip. Stop captions to hide it. Hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
+- **Notch** shows sound bars and the languages beside the camera while listening. The first words expand it into one piece, 440 points wide, with the audio source and the controls beside the camera. After six seconds of silence it folds back to the listening strip. Stop captions to hide it. Hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout it hangs below the menu bar.
+- Pull the captions down to tear them off the notch, then drop them anywhere on any display. Drop them near the top center of a display to dock them there. An outline shows the spot. Glance remembers the display.
 - **Top** and **Bottom** put a click-through panel on the selected screen.
-- **Floating** lets you drag the panel by its background. The small handle marks the draggable placement.
+- **Floating** captions stay where you drop them. Drag them by their background. Point at them for the controls. Click the arrow in the corner or double-click the captions to send them back to the top of that display.
+- Choosing **Notch** or **Floating** in the menu brings the captions to the display with that menu.
 
 ### Suggested replies
 

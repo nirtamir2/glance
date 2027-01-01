@@ -344,7 +344,7 @@ static NSPopover *popover;
         LayoutChoice *b = [LayoutChoice new];
         b.location = order[i];
         b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
-        if (b.location == 0) b.toolTip = @"Scroll up on the notch to read back. Hold Option to reach the menu bar.";
+        if (b.location == 0) b.toolTip = @"Drag the captions down to take them anywhere. Scroll up to read back. Hold Option to reach the menu bar.";
         b.tag = Position;
         b.target = self;
         b.action = @selector(act:);
@@ -657,6 +657,7 @@ static NSPopover *popover;
     [self cancelClear];
     NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location :
                      kind == InputSource ? _sources.selectedSegment : 0;
+    if (kind == Position) placeCaptions(arg);
     if (kind == Toggle || kind == SaveText || kind == ReadTranscript) [popover performClose:nil];
     post(kind,arg,nil);
 }

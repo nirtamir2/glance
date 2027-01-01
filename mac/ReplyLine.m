@@ -56,7 +56,7 @@ static NSPasteboard *replyTestBoard;
     self.action = @selector(copyLine:);
     _label = [NSTextField wrappingLabelWithString:@""];
     _label.font = [NSFont systemFontOfSize:spoken ? 17 : 15 weight:NSFontWeightMedium];
-    _label.maximumNumberOfLines = 2;
+    _label.maximumNumberOfLines = 3;
     _label.lineBreakMode = NSLineBreakByWordWrapping;
     _label.cell.truncatesLastVisibleLine = YES;
     _label.alignment = NSTextAlignmentNatural;

@@ -41,6 +41,7 @@ typedef NS_OPTIONS(NSUInteger, ReviewState) {
 void prepareControls(void);
 void confirmCopy(void);
 void showControls(NSButton *anchor);
+void placeCaptions(NSUInteger layout);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, AudioSource source, ReviewState review);
 void updateReader(BOOL live, NSUInteger count);

@@ -25,8 +25,9 @@ NSString *captionPhrases(NSString *speech) {
             @"אם",@"או",@"וגם",@"לפני",@"אחרי",@"אז"]];
         attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:19 weight:NSFontWeightMedium]};
     }
-    // Use the narrowest placement, even when floating. Moving between
-    // screens or changing placement must not change the user's history.
+    // Use one width for every placement. Moving between screens or changing
+    // placement must not change the user's history. The notch is narrower, so
+    // its longest phrases use smaller type instead of losing their context.
     const CGFloat lineWidth = 542;
     CGFloat space = [@" " sizeWithAttributes:attributes].width;
     NSMutableArray *parts = NSMutableArray.array;

@@ -100,6 +100,7 @@ static void settleMotion(void) {
 #define UTF8(s) (const uint8_t *)s.UTF8String, [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
 #import "notch-motion.m"
 #import "replies.m"
+#import "placement.m"
 
 static void testWordIntervals(void) {
     NSCAssert([captionPhrases(@"明天去北京。下午三点见！") isEqual:@"明天去北京。\n下午三点见！"],@"Preserve Chinese spacing");
@@ -253,6 +254,7 @@ static void testFastSpeech(void) {
                   @"A live phrase replaces the old pair at full contrast without overlap");
         NSCAssert(!advance && [original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(translation.superview.frame,second),@"Stable lanes");
+        revealMenuAt(NSMakePoint(NSMidX(frame),NSMidY(frame)),0);
         NSCAssert(panel.scrollEnabled == (layout == 0) && panel.ignoresMouseEvents == (layout==1 || layout==2),@"Only the notch takes scroll");
         if (!layout) {
             NSPoint center = NSMakePoint(NSMidX(frame),NSMidY(frame));
@@ -521,7 +523,7 @@ int main() {
         choice.target = @"en";
         gc_preview(0,[speechCodes() indexOfObject:@"es"],true,false);
         NSCAssert([original.stringValue containsString:@"jueves"] && [translation.stringValue containsString:@"Thursday"],@"Spanish sample");
-        NSCAssert([surface.languages isEqual:@"ES  →  EN"] && translation.alignment == NSTextAlignmentLeft,@"English translation layout");
+        NSCAssert([surface.languages isEqual:@"ES → EN"] && translation.alignment == NSTextAlignmentLeft,@"English translation layout");
         snap(surface,@"build/spanish-overlay.png");
         [choice chooseSource:@"ar"];
         choice.target = @"en";
@@ -531,6 +533,9 @@ int main() {
         testNotchMotion();
         testStreaming();
         testReplies();
+        testLanding();
+        testDrag();
+        testTearOff();
         live = YES;
         testWordIntervals();
         testFastSpeech();
@@ -544,8 +549,8 @@ int main() {
             NSCAssert(original.alignment == NSTextAlignmentLeft, @"English alignment");
             if (!layout) {
                 NSCAssert(surface.docked && panel.ignoresMouseEvents, @"Click-through camera mode");
-                NSBezierPath *path = notchPath(surface.bounds);
-                CGFloat top = NSHeight(surface.bounds);
+                NSBezierPath *path = notchPath(surface.canvas);
+                CGFloat top = NSHeight(surface.canvas);
                 NSCAssert([path containsPoint:NSMakePoint(shoulder+2,top-2)], @"No shoulder gap");
                 NSCAssert(![path containsPoint:NSMakePoint(shoulder+2,2)], @"Rounded base");
                 if (cameraInset > 0) {
@@ -560,7 +565,7 @@ int main() {
                 }
                 snap(panel.contentView,@"build/caption.png");
             } else {
-                NSCAssert(!surface.docked && !menuWatch, @"No camera strip away from notch");
+                NSCAssert(!surface.docked && !menuWatch == (layout != 3), @"No camera strip away from notch");
                 if (layout == 3) snap(panel.contentView,@"build/float.png");
             }
         }

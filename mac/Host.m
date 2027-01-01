@@ -14,7 +14,13 @@
 typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static CaptionPanel *panel;
-static LiveButton *liveButton;
+static CaptionDrag *drag;
+static CaptionPanel *stub;
+static NSPanel *dockOutline;
+static CaptionBar *captionBar;
+static LiveButton *liveButton, *pauseButton;
+static ReturnButton *returnButton;
+static BOOL barShown = YES;
 static NSTimer *advance;
 static CFTimeInterval correctionDeadline;
 static uint64_t displayedIndex, seenAt;
@@ -53,7 +59,17 @@ static NSMutableArray<NSArray *> *offers;
 static NSTimer *turnTimer;
 static CFTimeInterval askedAt;
 static CGFloat replyHeight;
+// The notch is always as wide as its captions. Floating captions match, so
+// they keep their size and words on the way between the two.
+static const CGFloat captionWidth = 440;
+// Room around them to stretch, and for the controls of floating captions.
+static const CGFloat sideRoom = 18, lowerRoom = 44;
 static void toggleReplies(void);
+static BOOL pointerEvent(NSEvent *event, NSPoint cursor);
+static void followDrag(void);
+static void tearOff(void);
+static void stopDrag(void);
+static void returnCaptions(void);
 static void updateReplyShortcut(void);
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
@@ -106,22 +122,40 @@ static NSView *viewport(NSTextField *field) {
 @implementation LiveAction
 + (void)ask:(id)sender { toggleReplies(); }
 + (void)jump:(id)sender { post(ReturnToLive,0,nil); }
++ (void)pause:(id)sender { post(LookBack,0,nil); }
++ (void)dock:(id)sender { returnCaptions(); }
 @end
+
+static id overlay(Class kind, NSWindowLevel level) {
+    NSPanel *window = [[kind alloc] initWithContentRect:NSZeroRect
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    window.backgroundColor = NSColor.clearColor;
+    window.opaque = NO;
+    window.animationBehavior = NSWindowAnimationBehaviorNone;
+    window.hidesOnDeactivate = NO;
+    window.ignoresMouseEvents = YES;
+    window.level = level;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    return window;
+}
+
+static id control(Class kind, NSString *title, NSString *help, SEL action) {
+    NSButton *button = [kind buttonWithTitle:title target:LiveAction.class action:action];
+    button.bordered = NO;
+    button.hidden = YES;
+    button.toolTip = help;
+    [button setAccessibilityLabel:help];
+    return button;
+}
 
 static void preparePanel(void) {
     panelMotion = PanelMotion.new;
     panelMotion.pointerOnly = YES;
-    panel = [[CaptionPanel alloc] initWithContentRect:NSZeroRect
-        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-        backing:NSBackingStoreBuffered defer:NO];
-    panel.backgroundColor = NSColor.clearColor;
-    panel.opaque = NO;
+    panel = overlay(CaptionPanel.class,NSStatusWindowLevel + 1);
     panel.hasShadow = YES;
-    panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    panel.hidesOnDeactivate = NO;
-    panel.level = NSStatusWindowLevel + 1;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    panel.pointer = ^(NSEvent *event, NSPoint cursor) { return pointerEvent(event,cursor); };
     panel.navigate = ^(NSInteger step) {
         if (step < 0 && (reviewState & CanRewind)) post(PreviousCaption,1,nil);
         if (step > 0 && reading) post(NextCaption,1,nil);
@@ -133,19 +167,26 @@ static void preparePanel(void) {
     body.wantsLayer = YES;
     [surface addSubview:body];
     surface.captionBody = body;
-    liveButton = [LiveButton buttonWithTitle:@"Live" target:LiveAction.class action:@selector(jump:)];
-    liveButton.bordered = NO;
-    liveButton.hidden = YES;
-    liveButton.toolTip = @"Return to live captions";
-    [liveButton setAccessibilityLabel:liveButton.toolTip];
-    [surface addSubview:liveButton];
-    replyButton = [ReplyButton buttonWithTitle:@"" target:LiveAction.class action:@selector(ask:)];
-    replyButton.bordered = NO;
-    replyButton.hidden = YES;
-    [surface addSubview:replyButton];
+    captionBar = CaptionBar.new;
+    [surface addSubview:captionBar];
+    liveButton = control(LiveButton.class,@"Live",@"Return to live captions",@selector(jump:));
+    pauseButton = control(LiveButton.class,@"",@"Pause reading",@selector(pause:));
+    pauseButton.pauses = YES;
+    replyButton = control(ReplyButton.class,@"",@"Suggest replies",@selector(ask:));
+    for (NSView *view in @[pauseButton,liveButton,replyButton]) [captionBar addSubview:view];
+    returnButton = control(ReturnButton.class,@"",@"Return to the top of this screen",@selector(dock:));
     replyLine = [[ReplyLine alloc] initWithFrame:NSZeroRect];
     replyLine.hidden = YES;
     [surface addSubview:replyLine];
+    [surface addSubview:returnButton];
+    drag = CaptionDrag.new;
+    drag.moved = ^{ followDrag(); };
+    drag.tore = ^{ tearOff(); };
+    stub = overlay(CaptionPanel.class,NSStatusWindowLevel);
+    stub.contentView = CaptionSurface.new;
+    stub.contentView.wantsLayer = YES;
+    dockOutline = overlay(NSPanel.class,NSStatusWindowLevel);
+    dockOutline.contentView = DockOutline.new;
     original = label(19,NSColor.whiteColor);
     translation = label(17,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A\nA");
@@ -171,19 +212,50 @@ static void checkReviewExit(BOOL inside, uint64_t now) {
     }
 }
 
+static NSRect onScreen(NSRect rect) {
+    return [panel convertRectToScreen:[surface convertRect:rect toView:nil]];
+}
+
+// Quiet notches, click-through layouts and a preview that is still playing
+// can't be dragged.
+static BOOL grabbable(void) {
+    return panel.visible && !panelMotion.closing && !previewStep && (surface.docked ? hasPhrase || sampleReady || replying : surface.floating);
+}
+
+static void showBar(BOOL shown) {
+    if (barShown == shown) return;
+    barShown = shown;
+    BOOL still = surface.docked || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = still ? 0 : .15;
+        captionBar.animator.alphaValue = shown;
+    } completionHandler:^{ [panel invalidateShadow]; }];
+}
+
 // The notch handles the scroll locally. Option bypasses it so the underlying
 // menu bar and the app below remain reachable without a global event monitor.
 static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
-    BOOL inside = NSPointInRect(cursor,panel.frame);
+    if (drag.phase != DragIdle) return; // The pointer belongs to the drag.
+    BOOL movable = surface.docked || surface.floating;
+    BOOL inside = NSPointInRect(cursor,movable ? onScreen(surface.docked ? surface.canvas : body.frame) : panel.frame);
+    BOOL beside = !inside && NSPointInRect(cursor,panel.frame);
     BOOL bypass = inside && (flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagCommand);
     BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
-    if (surface.docked) panel.ignoresMouseEvents = (!panel.scrollEnabled && !surface.replyButton) || bypass;
-    if (!surface.docked && !surface.floating) {
+    if (surface.docked) panel.ignoresMouseEvents = !grabbable() || bypass || beside;
+    else if (surface.floating) {
+        // Reach the controls without crossing the gap in a hurry.
+        NSRect bar = NSInsetRect(captionBar.frame,-30,0);
+        bar.size.height = NSMinY(body.frame)-NSMinY(bar);
+        BOOL below = barShown && NSPointInRect(cursor,onScreen(bar));
+        showBar(reading || inside || below);
+        panel.ignoresMouseEvents = beside && !below && !NSPointInRect(cursor,onScreen(returnButton.frame));
+    } else {
         NSPoint point = [panel convertPointFromScreen:cursor];
         panel.ignoresMouseEvents = bypass || replyLine.hidden || replyState != ReplyReady ||
                                    !NSPointInRect(point,replyLine.frame);
     }
-    liveButton.hidden = !surface.docked || !reading || reveal;
+    liveButton.hidden = !movable || !reading || reveal;
+    pauseButton.hidden = !movable || !live || finishing || !hasPhrase || reading || reveal;
     replyButton.hidden = !surface.replyButton || reveal;
     BOOL hint = inside && !bypass && panel.scrollEnabled && !reading && (reviewState & CanRewind);
     if (surface.showHint != hint || surface.revealMenu != reveal) {
@@ -210,7 +282,7 @@ static void watchMenu(BOOL enabled) {
         [menuWatch invalidate];
         menuWatch = nil;
         surface.revealMenu = surface.showHint = NO;
-        liveButton.hidden = YES;
+        liveButton.hidden = pauseButton.hidden = YES;
     } else {
         revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
         if (!menuWatch) menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.055 repeats:YES
@@ -240,6 +312,7 @@ static void clearReplies(void) {
 }
 
 static void clearOverlay(void) {
+    stopDrag();
     clearReplies();
     if (sampleReady) {
         sampleReady = NO;
@@ -299,23 +372,90 @@ BOOL rightToLeft(NSString *text) {
     return NO;
 }
 
+static CGFloat headerHeight(NSScreen *display) { return MAX(display.safeAreaInsets.top,30); }
+
+// The top left corner of captions that hang from the notch, or from the menu
+// bar on a display without one.
+static NSPoint dockSpot(NSScreen *display) {
+    NSRect area = display.safeAreaInsets.top > 0 ? display.frame : display.visibleFrame;
+    return NSMakePoint(round(NSMidX(area)-captionWidth/2),NSMaxY(area)-headerHeight(display));
+}
+
+static void checkScreen(void) {
+    if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
+}
+
+// The display you last docked on, then the one with a camera.
+static NSScreen *dockScreen(void) {
+    checkScreen();
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"NotchScreen"];
+    NSScreen *camera = nil;
+    for (NSScreen *s in NSScreen.screens) {
+        if ([s.localizedName isEqual:saved]) return s;
+        if (!camera && s.safeAreaInsets.top > 0) camera = s;
+    }
+    return camera ?: screen;
+}
+
+// Saved by the bottom left corner without replies, which grow downwards.
+static NSPoint floatingSpot(CGFloat captions, CGFloat height, NSScreen **display) {
+    checkScreen();
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"FloatingOrigin"];
+    NSRect area = screen.visibleFrame;
+    NSPoint p = saved ? NSPointFromString(saved) : NSMakePoint(round(NSMidX(area)-captionWidth/2),NSMinY(area)+118);
+    p.y += captions;
+    NSSize size = NSMakeSize(captionWidth,height);
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    CaptionArea areas[MAX(1,screens.count)];
+    for (NSUInteger i=0; i<screens.count; i++) areas[i] = (CaptionArea){screens[i].visibleFrame};
+    *display = saved && screens.count ? screens[nearestArea(p,size,areas,screens.count)] : screen;
+    return keepInside(p,size,(*display).visibleFrame);
+}
+
+// In the notch the buttons sit at the right end of the header. Floating
+// captions get them in a bar below, next to the languages.
+static void placeControls(CGFloat height, CGFloat inset) {
+    BOOL floating = surface.floating;
+    CGFloat x = floating ? 5 : 0, h = floating ? 34 : 30;
+    pauseButton.hidden = !(surface.docked || floating) || !live || finishing || !hasPhrase || reading;
+    pauseButton.title = floating ? @"Pause" : @"";
+    pauseButton.toolTip = historyKey ? @"Pause reading  ⌥⌘B" : @"Pause reading";
+    liveButton.hidden = !(surface.docked || floating) || !reading;
+    replyButton.hidden = !surface.replyButton;
+    for (NSButton *button in @[pauseButton,liveButton,replyButton]) {
+        if (button.hidden) continue;
+        CGFloat w = button == replyButton ? 32 : button == liveButton ? 66 : floating ? 72 : 28;
+        button.frame = NSMakeRect(x,(h-30)/2,w,30);
+        button.needsDisplay = YES;
+        x += w;
+    }
+    surface.trailing = surface.docked && x ? x+1 : 0;
+    captionBar.floating = floating;
+    captionBar.languages = surface.languages;
+    if (floating) {
+        CGFloat w = x+(x > 5 ? 8 : 9)+ceil([surface.languages sizeWithAttributes:languageStyle(1)].width)+13;
+        captionBar.frame = NSMakeRect(round(NSMidX(body.frame)-w/2),NSMinY(body.frame)-8-h,w,h);
+        returnButton.frame = NSMakeRect(NSMaxX(body.frame)-19,NSMaxY(body.frame)-19,30,30);
+    } else {
+        // Line up the last circle with the margin on the other side.
+        captionBar.frame = NSMakeRect(NSMaxX(surface.canvas)-shoulder-14+5-x,height+floor((inset-h)/2),x,h);
+    }
+    captionBar.needsDisplay = YES;
+    returnButton.hidden = !floating || drag.held;
+}
+
 static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger layout, BOOL dual) {
     if (!stream) resetStreams();
-    if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
-    NSScreen *target = screen;
-    if (layout == 0) {
-        for (NSScreen *s in NSScreen.screens) if (s.safeAreaInsets.top > 0) { target = s; break; }
-    }
-    NSRect area = target.visibleFrame;
-    BOOL dock = layout == 0;
+    checkScreen();
+    // Speech goes on while the captions are between places.
+    BOOL carried = drag.phase >= DragCarry;
+    if (carried) layout = 3;
+    BOOL dock = layout == 0, floating = layout == 3, movable = dock || floating;
     BOOL compact = dock && !text;
     BOOL changingPlacement = surface.docked != dock;
     if (changingPlacement) [panelMotion reset:surface];
-    cameraInset = dock ? target.safeAreaInsets.top : 0;
-    // External displays still get the same fixed controls, below the menu bar.
-    CGFloat inset = dock ? MAX(cameraInset,30) : 0;
-    CGFloat width = MIN(NSWidth(area)-32,dock ? 618 : 706);
-    CGFloat pad = dock ? shoulder : 0;
+    CGFloat width = movable ? captionWidth : MIN(NSWidth(screen.visibleFrame)-32,706);
+    CGFloat pad = movable ? shoulder : 0, bleed = movable ? notchBleed : 0;
     CGFloat inner = width - 48;
     BOOL rtl = rightToLeft(text);
 
@@ -328,47 +468,58 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
                                          width:inner minimum:replyHeight] : 0;
     replyHeight = extra;
     CGFloat h = first + second + 2*insetY + (dual ? 4 : 0) + extra;
-    CGFloat center = cameraInset ? NSMidX(target.frame) : NSMidX(area);
-    CGFloat x = round(center - width/2);
-    CGFloat y = dock ? (cameraInset ? NSMaxY(target.frame) : NSMaxY(area)) - h - inset :
-                layout == 1 ? NSMinY(area)+60 : NSMaxY(area)-h-26;
-    if (layout == 3) {
-        NSString *origin = [NSUserDefaults.standardUserDefaults stringForKey:@"FloatingOrigin"];
-        NSPoint p = origin ? NSPointFromString(origin) : NSMakePoint(x, NSMinY(area)+118);
-        x = MAX(NSMinX(area), MIN(p.x, NSMaxX(area)-width));
-        y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h));
+    NSScreen *target = screen;
+    NSPoint spot;
+    if (dock) {
+        target = dockScreen();
+        spot = dockSpot(target);
+    } else if (floating) {
+        spot = floatingSpot(h-extra,h,&target);
+        if (carried) spot = drag.spot;
+    } else {
+        NSRect area = target.visibleFrame;
+        spot = NSMakePoint(round(NSMidX(area)-width/2),layout == 1 ? NSMinY(area)+60+h : NSMaxY(area)-26);
     }
-    CGFloat bleed = dock ? notchBleed : 0;
-    NSRect frame = NSMakeRect(x-pad,y-bleed,width+2*pad,h+inset+bleed);
+    cameraInset = dock ? target.safeAreaInsets.top : 0;
+    // Tearing off and docking keep the size of the window, so nothing flickers.
+    CGFloat inset = carried ? surface.menuHeight : movable ? headerHeight(target) : 0;
+    surface.canvas = NSMakeRect(0,0,width+2*pad,h+inset+bleed);
+    CGFloat side = movable ? sideRoom : 0, below = movable ? lowerRoom : 0;
+    NSRect frame = NSMakeRect(spot.x-pad-side,spot.y-h-bleed-below,
+                              NSWidth(surface.canvas)+2*side,NSHeight(surface.canvas)+below);
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
+    [surface setBoundsOrigin:NSMakePoint(-side,-below)];
     surface.docked = dock;
-    surface.floating = layout == 3;
+    surface.floating = floating;
     surface.menuHeight = inset;
     surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
     surface.reviewing = reading;
-    panel.movableByWindowBackground = layout == 3;
+    surface.starting = starting;
     panel.scrollEnabled = dock && hasPhrase && live;
-    panel.ignoresMouseEvents = layout != 3 && !panel.scrollEnabled;
-    surface.replyButton = dock && (sampleReady || (live && (hasPhrase || replying) && !finishing)) && ReplyModel.current.enabled;
-    replyButton.hidden = !surface.replyButton;
-    CGFloat right = NSWidth(frame)-shoulder-24;
-    replyButton.frame = NSMakeRect(right-26,bleed+h+floor((inset-30)/2),32,30);
+    panel.ignoresMouseEvents = dock ? !(hasPhrase || sampleReady || replying) : !floating;
+    surface.replyButton = movable && (sampleReady || (live && (hasPhrase || replying) && !finishing)) && ReplyModel.current.enabled;
     replyButton.active = replying;
-    replyButton.needsDisplay = YES;
     NSString *title = replying ? @"Stop suggesting replies" : @"Suggest replies";
     replyButton.toolTip = suggestKey ? [title stringByAppendingString:@"  ⌥⌘A"] : title;
     [replyButton setAccessibilityLabel:title];
-    liveButton.frame = NSMakeRect(right-64-(surface.replyButton ? 32 : 0),bleed+h+floor((inset-30)/2),66,30);
-    replyLine.frame = NSMakeRect(pad+24,bleed,inner,extra);
-    replyLine.hidden = !replying;
     surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" :
                    audioSource == SystemSound ? @"Mac audio" : audioSource == Microphone ? @"Mic" : @"Mac + mic";
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = speechBase(choice.source).uppercaseString;
     if ([choice.source isEqual:@"auto"]) from = !text.length ? @"AUTO" : rtl ? @"HE" : @"EN";
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
-    surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@  →  %@",from,to] : from;
-    watchMenu(inset > 0 || (replying && !surface.floating));
+    surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@ → %@",from,to] : from;
+    // Stretched captions move inside the window. It stays where it is.
+    NSPoint pull = drag.offset;
+    surface.pull = NSMakePoint(pull.x,-pull.y);
+    if (!compact) {
+        body.frame = NSMakeRect(pad+pull.x,bleed+pull.y,width,h);
+        replyLine.frame = NSMakeRect(pad+24+pull.x,bleed+pull.y,inner,extra);
+    }
+    replyLine.hidden = !replying;
+    placeControls(bleed+h,inset);
+    if (dock) showBar(YES);
+    watchMenu(movable || replying);
     surface.needsDisplay = YES;
     if (dock) {
         BOOL animate = !keyboardAction && !reading && (live || starting || stream) &&
@@ -382,7 +533,6 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // Retain the outgoing ink only for the collapse. No word layout or
     // timeout is needed until speech actually arrives.
     if (compact) return;
-    body.frame = NSMakeRect(pad,bleed,width,h);
     original.superview.frame = NSMakeRect(24,h-insetY-first,inner,first);
     translation.superview.frame = NSMakeRect(24,insetY+extra,inner,second);
     original.frame = original.superview.bounds;
@@ -397,10 +547,9 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         [panel orderFrontRegardless];
         [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
     }
-    panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
-    if (dock || replying) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+    if (movable || replying) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
     [timeout invalidate];
-    if (replying || reading || starting || advance) { timeout = nil; return; }
+    if (replying || reading || starting || advance || drag.phase != DragIdle) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
 }
 
@@ -463,10 +612,136 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
     }
 }
 
+static void redraw(NSUInteger layout, BOOL words) {
+    render(words ? original.stringValue : @"",words ? translation.stringValue : @"",NO,layout,
+           sampleReady ? NSHeight(translation.superview.frame)>0 : bilingual);
+}
+
 static void redrawReplies(void) {
-    if (sampleReady || (live && !finishing && (hasPhrase || replying)))
-        render(hasPhrase || sampleReady ? original.stringValue : @"",hasPhrase || sampleReady ? translation.stringValue : @"",
-               NO,position,sampleReady ? NSHeight(translation.superview.frame)>0 : bilingual);
+    if (sampleReady || (live && !finishing && (hasPhrase || replying))) redraw(position,hasPhrase || sampleReady);
+}
+
+// Find where captions at a spot would land, and move the spot there.
+static BOOL land(NSPoint *spot, NSScreen **display) {
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    CaptionArea areas[MAX(1,screens.count)];
+    for (NSUInteger i=0; i<screens.count; i++) areas[i] = (CaptionArea){screens[i].visibleFrame,dockSpot(screens[i])};
+    NSUInteger area;
+    BOOL docks = landCaptions(spot,body.frame.size,areas,screens.count,&area);
+    *display = screens[area];
+    return docks;
+}
+
+static NSPoint captionSpot(void) {
+    NSRect r = onScreen(body.frame);
+    return NSMakePoint(NSMinX(r),NSMaxY(r));
+}
+
+static void stopDrag(void) {
+    [drag cancel];
+    [dockOutline orderOut:nil];
+    surface.pull = NSZeroPoint;
+}
+
+static void followDrag(void) {
+    if (drag.phase < DragCarry) {
+        NSPoint pull = drag.offset;
+        [body setFrameOrigin:NSMakePoint(shoulder+pull.x,notchBleed+pull.y)];
+        [replyLine setFrameOrigin:NSMakePoint(shoulder+24+pull.x,notchBleed+pull.y)];
+        surface.pull = NSMakePoint(pull.x,-pull.y);
+        return;
+    }
+    [panel setFrameOrigin:NSMakePoint(drag.spot.x-shoulder-sideRoom,
+                                      drag.spot.y-NSHeight(body.frame)-notchBleed-lowerRoom)];
+    if (!drag.held) return;
+    NSPoint spot = drag.spot;
+    NSScreen *display;
+    ((DockOutline *)dockOutline.contentView).near = land(&spot,&display);
+    NSPoint dock = dockSpot(display);
+    [dockOutline setFrame:NSMakeRect(dock.x,dock.y-NSHeight(body.frame),captionWidth,NSHeight(body.frame)) display:YES];
+    [dockOutline orderFrontRegardless];
+}
+
+// The notch folds back by itself while the captions leave with the pointer.
+static void tearOff(void) {
+    CaptionSurface *rest = (CaptionSurface *)stub.contentView;
+    [stub setFrame:panel.frame display:NO];
+    [rest setBoundsOrigin:surface.bounds.origin];
+    rest.canvas = surface.canvas;
+    rest.docked = YES;
+    rest.menuHeight = surface.menuHeight;
+    rest.cameraWidth = surface.cameraWidth;
+    rest.mode = surface.mode;
+    rest.languages = surface.languages;
+    [rest showNotch:NotchListening animated:NO completion:nil];
+    [stub orderFrontRegardless];
+    [rest showNotch:NotchClosed animated:YES completion:^{ [stub orderOut:nil]; }];
+    redraw(3,YES);
+    showBar(NO);
+}
+
+// Save the new place first. Captions that change on the way already belong there.
+static void settleCaptions(NSPoint spot, NSScreen *display, BOOL docks) {
+    [dockOutline orderOut:nil];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (docks) [defaults setObject:display.localizedName forKey:@"NotchScreen"];
+    else [defaults setObject:NSStringFromPoint(NSMakePoint(spot.x,spot.y-NSHeight(body.frame)+replyHeight)) forKey:@"FloatingOrigin"];
+    NSUInteger layout = docks ? 0 : 3;
+    if (position != layout) post(Position,layout,nil);
+    [drag glideTo:spot completion:^{
+        redraw(layout,YES);
+        if (docks) [surface attach];
+    }];
+}
+
+static void returnCaptions(void) {
+    if (!surface.floating || !grabbable()) return;
+    NSPoint from = captionSpot(), spot = from;
+    NSScreen *display;
+    land(&spot,&display);
+    [drag grab:from spot:from rest:from docked:NO at:0];
+    settleCaptions(dockSpot(display),display,YES);
+}
+
+// Returns YES for events that move the captions instead of reaching a button.
+static BOOL pointerEvent(NSEvent *event, NSPoint cursor) {
+    if (event.type == NSEventTypeLeftMouseDown) {
+        if (!grabbable()) return NO;
+        NSView *hit = [surface hitTest:event.locationInWindow];
+        if ([hit isKindOfClass:NSButton.class] && ((NSButton *)hit).enabled) return NO;
+        if (!NSPointInRect(cursor,onScreen(surface.docked ? surface.canvas : body.frame))) return NO;
+        if (surface.floating && event.clickCount == 2) { returnCaptions(); return YES; }
+        [timeout invalidate];
+        timeout = nil;
+        leftNotchAt = 0;
+        [drag grab:cursor spot:captionSpot() rest:surface.docked ? dockSpot(dockScreen()) : captionSpot()
+            docked:surface.docked at:event.timestamp];
+        returnButton.hidden = YES;
+        if (surface.floating) showBar(NO);
+        return YES;
+    }
+    if (!drag.held) return NO;
+    if (event.type == NSEventTypeLeftMouseDragged) [drag moveTo:cursor at:event.timestamp];
+    else if (drag.phase == DragPull) [drag glideTo:dockSpot(dockScreen()) completion:^{ redraw(0,YES); }];
+    else {
+        NSPoint spot = [drag throwAt:event.timestamp];
+        NSScreen *display;
+        BOOL docks = land(&spot,&display);
+        settleCaptions(spot,display,docks);
+    }
+    return YES;
+}
+
+// Choosing a placement brings the captions to the display with that menu.
+void placeCaptions(NSUInteger layout) {
+    checkScreen();
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (layout == 0) [defaults setObject:screen.localizedName forKey:@"NotchScreen"];
+    if (layout == 3) {
+        NSScreen *display;
+        floatingSpot(0,0,&display);
+        if (display != screen) [defaults removeObjectForKey:@"FloatingOrigin"];
+    }
 }
 
 // Put each suggestion back where it was offered. With only the other side
@@ -717,7 +992,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     return noErr;
 }
 
-@interface GlanceDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface GlanceDelegate : NSObject <NSApplicationDelegate>
 @end
 static GlanceDelegate *host;
 
@@ -731,11 +1006,13 @@ static GlanceDelegate *host;
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);
 }
-- (void)windowDidMove:(NSNotification *)notification {
-    if (position == 3 && panel.visible && NSEvent.pressedMouseButtons)
-        [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(NSMakePoint(NSMinX(panel.frame),NSMinY(panel.frame))) forKey:@"FloatingOrigin"];
+// A display can go away with the captions on it.
+- (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
+    if (!panel.visible || panelMotion.closing || finishing) return;
+    stopDrag();
+    if (!surface.docked || grabbable()) redraw(position,YES);
+    else if (surface.notchState == NotchListening) render(nil,nil,NO,0,bilingual);
 }
-
 @end
 
 // Launch Services can run builds from different folders at once. Keep the
@@ -808,7 +1085,6 @@ uint64_t gc_open(void) {
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
                                              GetApplicationEventTarget(),0,&hotKey) != noErr;
         preparePanel();
-        panel.delegate = host;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
         if (args.count == 2 && [args[1] isEqual:@"--listen"]) {

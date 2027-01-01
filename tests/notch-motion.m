@@ -19,7 +19,7 @@ static void testNotchMotion(void) {
     NSCAssert(panel.visible && panel.ignoresMouseEvents && !panel.scrollEnabled && !timeout,
               @"Listening without taking input or scheduling a second timeout");
     NSCAssert(surface.notchState == NotchListening && body.hidden && !original.stringValue.length &&
-              [surface.languages isEqual:@"EN  →  HE"] && replyButton.hidden,@"Only the listening strip is visible");
+              [surface.languages isEqual:@"EN → HE"] && replyButton.hidden,@"Only the listening strip is visible");
     NSCAssert(NSWidth(strip) < NSWidth(surface.bounds) && NSHeight(strip)==surface.menuHeight &&
               NSMaxY(strip)==NSMaxY(surface.bounds) && NSMidX(strip)==NSMidX(surface.bounds),@"Centered at camera");
     if (cameraInset > 0) {
@@ -31,15 +31,15 @@ static void testNotchMotion(void) {
     NSRect frame = panel.frame;
     gc_show(UTF8(@"Could we move"),UTF8(@""),0,true,0,gc_now(),false,0);
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
-        NSCAssert(NSWidth(surface.housing) == NSWidth(frame) &&
-                  NSHeight(surface.housing) == NSHeight(frame)-notchBleed,@"Reduce Motion skips the morph");
+        NSCAssert(NSWidth(surface.housing) == NSWidth(surface.canvas) &&
+                  NSHeight(surface.housing) == NSHeight(surface.canvas)-notchBleed,@"Reduce Motion skips the morph");
     NSRect first = original.superview.frame;
     CALayer *mask = surface.layer.mask;
     gc_show(UTF8(@"Could we move the meeting?"),UTF8(@"נוכל להזיז את הפגישה?"),0,true,0,gc_now(),false,0);
     NSCAssert(mask && surface.layer.mask == mask && NSEqualRects(first,original.superview.frame),
               @"Streaming into the opening preserves the transition and baseline");
     settleNotch();
-    NSCAssert(NSEqualRects(frame,panel.frame) && NSWidth(surface.housing)==NSWidth(frame) &&
+    NSCAssert(NSEqualRects(frame,panel.frame) && NSWidth(surface.housing)==NSWidth(surface.canvas) &&
               !body.hidden && body.alphaValue == 1 && CATransform3DIsIdentity(surface.layer.transform),
               @"No scaling or window movement");
     NSCAssert(timeout.valid && timeout.fireDate.timeIntervalSinceNow>4,@"Keep the silence delay");
