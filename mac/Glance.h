@@ -6,7 +6,7 @@ typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, InputSource, ReadTranscript, PreviousCaption, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired, SuggestReply
+    ReviewExpired, SuggestReply, AutoSave
 };
 typedef NS_ENUM(uint64_t, AudioSource) { SystemSound, Microphone, BothSources };
 static inline NSString *sourceName(AudioSource source) {

@@ -20,6 +20,8 @@ priv extern service Mac {
     fn reader_open() -> bool = "gc_reader_open"
     fn reader_row(index: u64, text: [u8], second: [u8]) = "gc_reader_row"
     fn reader_reset() = "gc_reader_reset"
+    fn save_begin(audio: u64) = "gc_save_begin"
+    fn save_row(index: u64, seen: u64, waiting: bool, text: [u8], second: [u8]) = "gc_save_row"
     fn stop() = "gc_stop"
     fn target() -> u64 = "gc_target"
     fn translating() -> bool = "gc_translating"
@@ -59,6 +61,12 @@ priv fn send_row(s: Session, i: u64) needs { Mac } {
     let row = s.lines[i]
     let he = if row.shown == row.text { row.translation.clone() } else { "" }
     Mac.reader_row(i, row.text, he)
+}
+
+priv fn save_row(s: Session, i: u64) needs { Mac } {
+    let row = s.lines[i]
+    let he = if row.shown == row.text { row.translation.clone() } else { "" }
+    Mac.save_row(i, row.seen, awaiting_translation(s, i), row.text, he)
 }
 
 // UI commands and worker responses have a single owner on the main thread.
@@ -113,12 +121,18 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
     } else if (e.kind == 9 || e.kind == 10 || e.kind == 24) && s.listening {
         let before = s.committed
         let jobs = ingest(mut s, payload(), e.arg, e.kind != 9, e.kind == 24, Mac.now())
-        for i in before..s.committed { send_row(s, i) }
+        for i in before..s.committed {
+            send_row(s, i)
+            save_row(s, i)
+        }
         for job in jobs { Mac.request(job.text, job.id, job.complete, job.source) }
         if !s.reviewing && e.kind != 24 { display(mut s) }
     } else if e.kind == 11 {
         let row = translated(mut s, e.arg, payload())
-        if row > 0 && row <= s.committed { send_row(s, row - 1) }
+        if row > 0 && row <= s.committed {
+            send_row(s, row - 1)
+            save_row(s, row - 1)
+        }
         let live_update = s.visible && !s.reviewing && row > s.cursor
         let held_update = s.reviewing && (row == s.cursor + 1 || s.held.id == e.arg)
         if s.translate && (live_update || held_update) {
@@ -154,7 +168,10 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         display(mut s)
         Mac.alert(payload())
     } else if e.kind == 16 {
-        if s.starting && !s.stopping { Mac.reader_reset() }
+        if s.starting && !s.stopping {
+            Mac.reader_reset()
+            Mac.save_begin(s.audio)
+        }
         ready(mut s)
         if s.listening && s.translate { Mac.prepare_translation() }
     } else if (e.kind == 17 || e.kind == 18 || e.kind == 21 || e.kind == 22) && s.listening && !s.stopping {
@@ -166,6 +183,8 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         s.audio = e.arg
     } else if e.kind == 20 && Mac.reader_open() {
         for i in 0..s.committed { send_row(s, i) }
+    } else if e.kind == 27 {
+        for i in 0..s.committed { save_row(s, i) }
     }
 }
 

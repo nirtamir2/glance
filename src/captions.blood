@@ -193,6 +193,13 @@ priv fn translated(mut s: Session, id: u64, result: str) -> u64 {
     0
 }
 
+// A saved file is never rewritten. Hold a completed line back only while
+// its own translation is still on the way.
+priv fn awaiting_translation(s: Session, i: u64) -> bool {
+    let row = s.lines[i]
+    s.translate && row.id != 0 && row.guaranteed && row.requested == row.text && row.shown != row.text
+}
+
 priv fn transcript(s: Session) -> str {
     let rows: Vec<str> = []
     for i in 0..s.committed {

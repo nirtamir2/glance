@@ -6,7 +6,7 @@ ARCHIVE := $(dir $(APP))Glance.zip
 BIN := $(APP)/Contents/MacOS/Glance
 RES := $(APP)/Contents/Resources
 
-.PHONY: all check test test-audio test-overlay test-site clean zip run
+.PHONY: all check test test-audio test-saving test-overlay test-site clean zip run
 all: $(APP)/Contents/_CodeSignature/CodeResources
 
 .deps/ready: scripts/deps.sh scripts/native.sh scripts/models.py scripts/models.sha256
@@ -46,7 +46,7 @@ check: .deps/sparkle/ready build/libglancemt.a
 	plutil -lint mac/Info.plist
 	clang -Wall -Werror -fobjc-arc -F.deps/sparkle -I.deps/tinyasr/include -fsyntax-only mac/*.m
 
-test: check all test-audio
+test: check all test-audio test-saving
 	blood test
 	bash tests/smoke.sh "$(BIN)"
 
@@ -55,8 +55,13 @@ test-audio:
 	clang -Wall -Werror -fobjc-arc -Imac tests/audio-input.m -framework AppKit -framework AVFoundation -framework CoreAudio -framework AudioToolbox -o build/audio-test
 	build/audio-test
 
+test-saving:
+	mkdir -p build
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac tests/transcript-files.m mac/Languages.m -lz -framework AppKit -framework AVFoundation -o build/saving-test
+	build/saving-test
+
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Saving.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

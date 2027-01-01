@@ -3,6 +3,7 @@
 #import "Copilot.h"
 #import "MenuPage.h"
 #import "PanelMotion.h"
+#import "Saving.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned c) {
@@ -169,9 +170,12 @@ static NSPopover *popover;
 @property CaptureButton *start;
 @property MenuAction *sample, *clipButton, *save, *clear, *readerButton;
 @property MenuAction *history, *previous, *next;
-@property NSTextField *summary, *translationLabel;
+@property NSTextField *summary, *translationLabel, *saveLabel;
 @property NSBox *transcriptDivider;
-@property NSSwitch *translate;
+@property NSSwitch *translate, *autosave;
+@property NSPopUpButton *folder;
+@property NSUInteger captionCount;
+@property BOOL capturing;
 @property NSPopUpButton *languages, *targets;
 @property LanguageDownload *download;
 @property NSTimer *progressTimer;
@@ -247,21 +251,21 @@ static NSPopover *popover;
 }
 
 - (void)loadView {
-    [self makeView:417];
+    [self makeView:455];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,373,32,32);
+    icon.frame = NSMakeRect(15,411,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(52,380,118,20) size:15 color:0xf7f7fa];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,374,85,30) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,418,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,412,85,30) action:SuggestReply];
     prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
         return !self.languages.enabled || self.download != nil;
     }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,373,32,32) action:Quit];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,411,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,299,322,64)];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,337,322,64)];
     _start.title = @"Start captions";
     _start.symbol = @"play.fill";
     _start.target = self;
@@ -272,16 +276,16 @@ static NSPopover *popover;
     _sources = [NSSegmentedControl segmentedControlWithLabels:@[sourceName(SystemSound),sourceName(Microphone),sourceName(BothSources)]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(act:)];
     _sources.tag = InputSource;
-    _sources.frame = NSMakeRect(18,258,318,32);
+    _sources.frame = NSMakeRect(18,296,318,32);
     _sources.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _sources.segmentDistribution = NSSegmentDistributionFillEqually;
     [_sources setAccessibilityLabel:@"Audio source"];
     [self.view addSubview:_sources];
 
-    [self setting:@"Spoken language" symbol:@"captions.bubble" y:220];
-    _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:182];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,215,179,28)];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,177,154,28)];
+    [self setting:@"Spoken language" symbol:@"captions.bubble" y:258];
+    _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:220];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,253,179,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,215,154,28)];
     for (NSPopUpButton *menu in @[_languages,_targets]) {
         menu.tag = Language;
         menu.target = self;
@@ -295,13 +299,33 @@ static NSPopover *popover;
     [_languages setAccessibilityLabel:@"Spoken language"];
     [_targets setAccessibilityLabel:@"Translation language"];
     [self fillMenu:_languages codes:speechCodes() spoken:YES];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,178,40,25)];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,216,40,25)];
     _translate.controlSize = NSControlSizeSmall;
     _translate.tag = Translate;
     _translate.target = self;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
+
+    _saveLabel = [self setting:@"Save to files" symbol:@"folder" y:182];
+    _folder = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,177,154,28) pullsDown:YES];
+    _folder.font = [NSFont systemFontOfSize:13];
+    _folder.bordered = NO;
+    _folder.alignment = NSTextAlignmentRight;
+    _folder.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _folder.autoenablesItems = NO;
+    [_folder addItemsWithTitles:@[@"",@"Show in Finder",@"Choose Folder…"]];
+    [_folder itemAtIndex:1].action = @selector(showSaved:);
+    [_folder itemAtIndex:2].action = @selector(chooseFolder:);
+    [_folder itemAtIndex:1].target = [_folder itemAtIndex:2].target = self;
+    [_folder setAccessibilityLabel:@"Transcript folder"];
+    [self.view addSubview:_folder];
+    _autosave = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,178,40,25)];
+    _autosave.controlSize = NSControlSizeSmall;
+    _autosave.target = self;
+    _autosave.action = @selector(toggleSaving:);
+    [_autosave setAccessibilityLabel:@"Save transcripts to files"];
+    [self.view addSubview:_autosave];
 
     _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(15,137,150,30) action:Language];
     _manage.action = @selector(manageDownloads:);
@@ -349,6 +373,7 @@ static NSPopover *popover;
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(101,10,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(258,10,86,30) action:Clear];
     [self updateFooterForLive:NO count:0];
+    [self refreshSaving];
 }
 
 - (NSSize)menuSize {
@@ -544,6 +569,56 @@ static NSPopover *popover;
     [super viewDidDisappear];
     [self cancelClear];
 }
+- (void)refreshSaving {
+    BOOL on = savingEnabled();
+    NSString *problem = savingProblem();
+    NSURL *folder = savingFolder();
+    _autosave.state = on;
+    _autosave.toolTip = @"Add completed captions to a text file for each conversation";
+    _saveLabel.stringValue = problem ? @"Couldn’t save" : @"Save to files";
+    _saveLabel.textColor = rgb(problem ? 0xffaaa8 : on ? 0xe8e8ef : 0xadadba);
+    _saveLabel.toolTip = problem;
+    [_folder itemAtIndex:0].title = folder.lastPathComponent;
+    [_folder itemAtIndex:1].enabled = [folder checkResourceIsReachableAndReturnError:nil];
+    _folder.toolTip = folder.path.stringByAbbreviatingWithTildeInPath;
+    NSString *place = !on ? @"In memory" : problem ? @"Not saved" :
+        _capturing || savingPending() ? @"Saving to file" : savedFile() ? @"Saved to file" : @"In memory";
+    _summary.stringValue = _captionCount ? [NSString stringWithFormat:@"%lu caption%@ · %@",
+        (unsigned long)_captionCount,_captionCount == 1 ? @"" : @"s",place] :
+        _capturing ? @"Waiting for the first caption…" : @"";
+}
+- (void)savingFailed:(NSURL *)folder {
+    NSAlert *alert = NSAlert.new;
+    alert.messageText = [NSString stringWithFormat:@"Glance can’t save to “%@”",folder.lastPathComponent];
+    alert.informativeText = @"Choose another folder, or allow Glance under System Settings → Privacy & Security → Files & Folders.";
+    [NSApp activate];
+    [alert runModal];
+}
+- (void)toggleSaving:(id)sender {
+    BOOL on = _autosave.state == NSControlStateValueOn;
+    if (!setSaving(on)) {
+        [popover close];
+        [self savingFailed:savingFolder()];
+    } else if (on) post(AutoSave,0,nil);
+    [self refreshSaving];
+}
+- (void)showSaved:(id)sender {
+    NSURL *file = savedFile();
+    if ([file checkResourceIsReachableAndReturnError:nil]) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]];
+    else [NSWorkspace.sharedWorkspace openURL:savingFolder()];
+}
+- (void)chooseFolder:(id)sender {
+    [popover close];
+    [NSApp activate];
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = panel.canCreateDirectories = YES;
+    panel.directoryURL = savingFolder();
+    panel.message = @"Choose where Glance saves transcripts.";
+    panel.prompt = @"Choose";
+    if ([panel runModal] == NSModalResponseOK && !setSavingFolder(panel.URL)) [self savingFailed:panel.URL];
+    [self refreshSaving];
+}
 - (void)openVocabulary:(id)sender {
     [popover close];
     [NSApp activate];
@@ -574,7 +649,8 @@ static NSPopover *popover;
     if (kind == Clear && !_clearTimer) {
         _clear.danger = YES;
         _clear.title = @"Clear?";
-        _clear.toolTip = @"Click again to remove this transcript from memory.";
+        _clear.toolTip = savedFile() ? @"Click again to remove this transcript from memory. The saved file stays." :
+            @"Click again to remove this transcript from memory.";
         _clearTimer = [NSTimer scheduledTimerWithTimeInterval:3 repeats:NO block:^(NSTimer *timer){ [self cancelClear]; }];
         return;
     }
@@ -602,6 +678,8 @@ void downloadLanguages(NSButton *anchor) {
     if (!popover.shown) showControls(anchor);
     if (popover.contentViewController == controls && !controls.download) [controls fetchSelection];
 }
+
+void refreshSaving(void) { [controls refreshSaving]; }
 
 void confirmCopy(void) {
     [controls.feedbackTimer invalidate];
@@ -679,7 +757,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];
     [controls updateFooterForLive:live count:count];
-    controls.summary.stringValue = count ? [NSString stringWithFormat:@"%lu caption%@ · In memory",(unsigned long)count,
-        count == 1 ? @"" : @"s"] :
-        live ? @"Waiting for the first caption…" : @"";
+    controls.captionCount = count;
+    controls.capturing = live;
+    [controls refreshSaving];
 }

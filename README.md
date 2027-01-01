@@ -17,9 +17,21 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
    In the row below **Start captions**, choose **System audio** for apps and calls, **Microphone** for your Mac’s default input, or **System + mic** for both sides of a call. Stop captions before switching sources. When you use both, headphones help prevent echo and both voices share one transcript without speaker labels.
 4. Press **⌥⌘G** or choose **Start captions**. Allow access to your selected sources when macOS asks.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
-6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
+6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session, or turn on [Save to files](#save-to-files) to keep each conversation automatically. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
 
 If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If your input device changes, start captions again. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+
+### Save to files
+
+Turn on **Save to files** in the menu bar to keep a Markdown file for each conversation. It is off by default. Files go to `Documents/Glance` unless you click the folder name and choose **Choose Folder…**. An Obsidian vault works well. macOS may ask for access to the folder.
+
+- Each file is named after its start time, such as `2027-01-01 14.05.md`. A new file begins when you start captions, or when someone speaks after more than ten minutes of silence.
+- Each completed caption is added as you go, with its translation and a time for every new minute. Drafts are never saved. A caption can wait up to 20 seconds for its translation.
+- Glance only adds to the end of a file, so you can type notes in it during a call.
+- Turning this on during a session includes the captions already in it. Anything said after you turn it off stays out of the file, even if you turn it on again.
+- If a file can’t be written, the menu shows **Couldn’t save**. Captions continue and Glance keeps trying. When you stop, you can use **Save…** to keep a copy.
+
+Only text is saved, never audio. Files stay until you delete them. **Clear** does not remove them. If iCloud or another service syncs the folder, it uploads the transcripts too. Let people know when you keep a transcript.
 
 ### Updates
 
@@ -81,7 +93,7 @@ While captions or a preview are active, Glance prepares the selected provider wi
 
 Glance launches with listening off and **System audio** selected. System audio includes sounds from all apps, including notifications. Glance requests microphone access only when you start a mode that uses it. The selection remains in effect until you change it or quit.
 
-Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
+Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript in memory until you clear it, successfully start another session or quit. Nothing is written to disk unless you choose **Save…** or turn on **Save to files**. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Draft translations can change as Glance hears more of the sentence. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
@@ -100,11 +112,11 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 ## How it works
 
-[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
+[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). [Saved transcripts](mac/Saving.m) are append-only files. The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-audio` to check mixing with synthetic inputs. Run `make test-overlay` in a graphical macOS session to check the menu, transcript reader and caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+Run `make test-audio` to check mixing with synthetic inputs and `make test-saving` to check transcript files in a temporary folder. Run `make test-overlay` in a graphical macOS session to check the menu, transcript reader and caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## Mac releases
 

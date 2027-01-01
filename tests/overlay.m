@@ -15,6 +15,7 @@
 #import "Controls.m"
 #import "Vocabulary.m"
 #import "LanguagePages.m"
+#import "Saving.h"
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
 static CGFloat opacityAt(NSTextField *field, NSString *word) {
@@ -332,6 +333,44 @@ static void testReader(void) {
     NSCAssert(!reader.window.visible && !reader.motion.closing,@"Reader exit completes");
 }
 
+void gc_save_begin(uint64_t source);
+void gc_save_row(uint64_t index, uint64_t seen, bool waiting, const uint8_t *bytes, size_t len, const uint8_t *second, size_t n);
+static void testSavingRow(void) {
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSCAssert(!savingEnabled() && !controls.autosave.state,@"Saving is off until someone asks for it");
+    NSCAssert(setSavingFolder([NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"Meetings"]]) && !savingEnabled(),
+              @"Choosing a folder does not turn saving on");
+    [events removeAllObjects];
+    updateControls(NO,NO,NO,YES,NO,0,2,YES,3,BothSources,0);
+    NSCAssert([controls.summary.stringValue isEqual:@"3 captions · In memory"],@"Nothing on disk yet");
+    controls.autosave.state = NSControlStateValueOn;
+    [controls toggleSaving:controls.autosave];
+    NSCAssert(savingEnabled() && events.count == 1 && [events[0][0] integerValue] == AutoSave,@"Ask for the session so far");
+    gc_save_begin(BothSources);
+    gc_save_row(0,gc_now(),false,UTF8(@"Hello."),UTF8(@""));
+    NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saved to file"] && savedFile(),@"Show where the transcript is");
+    updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|CanRewind);
+    NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saving to file"],@"Live status");
+    NSCAssert([[controls.folder itemAtIndex:0].title isEqual:@"Meetings"] && controls.sources.frame.origin.y > NSMaxY(controls.languages.frame),
+              @"Folder name and layout");
+    snap(controls.view,@"build/saving.png");
+    // A file in place of the folder fails for any user, including root.
+    [NSFileManager.defaultManager removeItemAtPath:root error:nil];
+    [@"x" writeToFile:root atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    gc_save_row(1,gc_now(),false,UTF8(@"Lost folder."),UTF8(@""));
+    NSCAssert(savingProblem().length && [controls.summary.stringValue hasSuffix:@"Not saved"] &&
+              [controls.saveLabel.stringValue isEqual:@"Couldn’t save"],@"A failed write is visible while captions continue");
+    snap(controls.view,@"build/saving-failed.png");
+    controls.autosave.state = NSControlStateValueOff;
+    [controls toggleSaving:controls.autosave];
+    NSCAssert(!savingEnabled() && [controls.saveLabel.stringValue isEqual:@"Save to files"],@"Turned off");
+    [NSFileManager.defaultManager removeItemAtPath:root error:nil];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"TranscriptFolder"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SaveTranscripts"];
+    [events removeAllObjects];
+    updateControls(NO,NO,NO,YES,NO,0,2,YES,0,SystemSound,0);
+}
+
 #import "downloads.m"
 
 int main() {
@@ -430,6 +469,7 @@ int main() {
         NSCAssert([events.lastObject[0] integerValue] == ReturnToLive, @"Resume");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|CanRewind);
         snap(controls.view,@"build/live.png");
+        testSavingRow();
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,SystemSound,NO);
         NSCAssert(NSEqualSizes(idleSize,controls.menuSize) && NSEqualSizes(idleSize,popover.contentSize),
                   @"Empty sessions return to the original size");

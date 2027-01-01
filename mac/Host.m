@@ -7,6 +7,7 @@
 #import "Phrases.h"
 #import "Notch.h"
 #import "Copilot.h"
+#import "Saving.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -586,6 +587,18 @@ void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
     }
 }
 
+static void alert(NSString *text);
+
+// Hold this until captions stop. An alert would freeze them mid-sentence.
+static void reportSavingProblem(void) {
+    NSString *problem = savingProblem();
+    if (!problem) return;
+    [NSRunLoop.mainRunLoop performBlock:^{
+        alert([NSString stringWithFormat:@"Couldn’t save every caption to “%@”. %@\n\nYour transcript is still in memory. Choose Save… to keep a copy.",
+               savingFolder().lastPathComponent,problem]);
+    }];
+}
+
 static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user) {
     EventHotKeyID key;
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
@@ -624,7 +637,11 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
 static GlanceDelegate *host;
 
 @implementation GlanceDelegate
-- (void)applicationWillTerminate:(NSNotification *)notification { clearReply(); [ReplyRequest prepare:nil]; }
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    finishSaving();
+    clearReply();
+    [ReplyRequest prepare:nil];
+}
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);
@@ -729,6 +746,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         initialized = YES;
         reviewState = review;
         audioSource = source;
+        BOOL ended = live && !recording;
         starting = preparing;
         live = recording;
         if (changed) {
@@ -757,6 +775,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
         }
         finishing = stopping;
+        if (ended) reportSavingProblem();
         if (changed || stopping) updateReplyShortcut();
         bilingual = showTranslation;
         position = layout;
