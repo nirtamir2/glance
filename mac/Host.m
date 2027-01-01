@@ -243,7 +243,6 @@ static void clearOverlay(void) {
     advance = nil;
     hasPhrase = NO;
     panel.scrollEnabled = NO;
-    [body.layer removeAnimationForKey:@"phrase"];
     resetStreams();
     watchMenu(NO);
     [timeout invalidate];
@@ -415,9 +414,8 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
         // Changing the review cursor or jumping back to live cancels the
         // request. A late translation for this same question is still valid.
         if (reply && (!paused || index != displayedIndex)) clearReply();
-        BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
-        BOOL append = !manual && !transition;
+        BOOL append = !manual && (!hasPhrase || index == displayedIndex);
         NSString *source = string(text,textLen), *target = string(translated,translatedLen);
         // Only carry ink within this exact phrase. Never take a translation
         // from a different page, even if the speaker repeats the same words.
@@ -426,7 +424,7 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
             if ([after isEqual:before] || [after hasPrefix:[before stringByAppendingString:@" "]]) {
                 target = translation.stringValue;
             } else if (!manual && delay) {
-                // Give an in-flight correction one transition to replace both
+                // Give an in-flight correction a moment to replace both
                 // lines together. Never show the new words with stale ink.
                 CFTimeInterval now = CACurrentMediaTime();
                 if (!correctionDeadline) correctionDeadline = now + .12;
@@ -442,14 +440,7 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
         seenAt = stamp;
         hasPhrase = YES;
         reading = paused;
-        if (manual) [body.layer removeAnimationForKey:@"phrase"];
-        if (transition && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-            CATransition *swap = CATransition.animation;
-            swap.type = kCATransitionFade;
-            swap.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.23 :1 :.32 :1];
-            swap.duration = .12;
-            [body.layer addAnimation:swap forKey:@"phrase"];
-        }
+        // Swap both lanes in one frame. Only appends within a phrase brighten.
         render(source,target,append,layout,dual);
     }
 }

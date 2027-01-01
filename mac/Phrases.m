@@ -61,7 +61,10 @@ NSString *captionPhrases(NSString *speech) {
             CGFloat width = [word sizeWithAttributes:attributes].width;
             BOOL wrap = line && line + space + width > lineWidth;
             BOOL comma = [prev hasSuffix:@","] || [prev hasSuffix:@":"] || [prev hasSuffix:@"—"];
-            BOOL clause = words.count >= 3 && (pause || (comma && (words.count >= 5 ||
+            // A hesitation before the last word is not a new clause. Keep it
+            // with the sentence so the translator also gets its context.
+            BOOL newBreath = pause && ![word isEqual:breath] && !endsSentence(word);
+            BOOL clause = words.count >= 3 && (newBreath || (comma && (words.count >= 5 ||
                           [joins containsObject:lower] || [weak containsObject:lower])) ||
                           (words.count >= 5 && [joins containsObject:lower]) ||
                           (total >= 470 && [weak containsObject:lower]));

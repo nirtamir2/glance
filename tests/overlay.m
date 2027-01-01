@@ -116,6 +116,12 @@ static void testPhrases(void) {
     NSDictionary *breath = @{@"words":@[@{@"text":@"We can wait",@"start":@0.0,@"end":@1.0},
                                         @{@"text":@"just a minute",@"start":@1.5,@"end":@2.0}]};
     NSCAssert([captionPhrases(captionWords(breath,YES,&end)) isEqual:@"We can wait\njust a minute"],@"Speech gap");
+    NSCAssert([captionPhrases(@"The first draft was\u2028rough.") isEqual:@"The first draft was rough."],
+              @"A pause before the final word keeps the sentence together");
+    NSCAssert([captionPhrases(@"The first draft was\u2028rough") isEqual:@"The first draft was rough"],
+              @"The draft keeps its context before the recognizer adds punctuation");
+    NSCAssert([captionPhrases(@"Can you hear me?\u2028Yes.") isEqual:@"Can you hear me?\nYes."],
+              @"A separate short answer remains a new sentence");
     NSString *run = [@"this is very very important " stringByPaddingToLength:523 withString:@"very very important " startingAtIndex:0];
     NSString *parts = captionPhrases(run);
     NSCAssert([parts containsString:@"\n"] && [[parts stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
@@ -210,6 +216,8 @@ static void testFastSpeech(void) {
         gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500);
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(original.superview.frame,first),@"No translation reflow");
         gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0);
+        NSCAssert(![body.layer animationForKey:@"phrase"] && opacityAt(original,@"but") == 1,
+                  @"A live phrase replaces the old pair at full contrast without overlap");
         NSCAssert(!advance && [original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(translation.superview.frame,second),@"Stable lanes");
         NSCAssert(panel.scrollEnabled == (layout == 0) && panel.ignoresMouseEvents == (layout==1 || layout==2),@"Only the notch takes scroll");

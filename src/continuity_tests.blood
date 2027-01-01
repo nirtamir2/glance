@@ -41,6 +41,7 @@ test "committing a prefix reuses the translation token without restarting the ca
     assert ingest(mut s, "We have time.", 0, true, true, 3050).is_empty()
     assert pace(mut s, 3050) == 950 && s.cursor == 0
     assert translated(mut s, jobs[0].id, "יש לנו זמן.") == 1
+    assert pace(mut s, 3150) == 850
     assert pace(mut s, 3450) == 550
     assert pace(mut s, 4000) == 0 && s.cursor == 1
     assert transcript(s) == "We have time.\nיש לנו זמן.\n"
@@ -110,9 +111,10 @@ test "menu stepping through uncommitted phrases stays paused until Live" {
 test "a second behind jumps straight to the newest draft and retains skipped text" {
     let s = Session { listening: true }
     let a = ingest(mut s, "First.", 0, true, false, 1000)
+    translated(mut s, a[0].id, "ראשון.")
+    assert pace(mut s, 1050) == 0
     let b = ingest(mut s, "Second.", 0, true, false, 1100)
     let c = ingest(mut s, "Third.", 0, true, false, 1700)
-    translated(mut s, a[0].id, "ראשון.")
     assert pace(mut s, 1900) == 200 && s.cursor == 0
     feed(mut s, "Fourth", 0, false, 2050)
     assert pace(mut s, 2099) == 1 && s.cursor == 0
@@ -128,6 +130,69 @@ test "a second behind jumps straight to the newest draft and retains skipped tex
     assert s.held.text == "Second." && s.held.translation == "שני."
     navigate(mut s, 18, false, 2300)
     assert !s.reviewing && s.cursor == 3
+}
+
+test "each finished translation gets 800 ms from display, even when results arrive 25 ms apart" {
+    let s = Session { listening: true }
+    let jobs = ingest(mut s, "The room is ready.\nWe can begin.", 0, true, false, 1000)
+    assert pace(mut s, 1000) == 1000
+    translated(mut s, jobs[0].id, "החדר מוכן.")
+    assert pace(mut s, 1500) == 800 && s.cursor == 0
+    translated(mut s, jobs[1].id, "אפשר להתחיל.")
+    assert pace(mut s, 1525) == 775 && s.cursor == 0
+    assert pace(mut s, 2299) == 1 && s.cursor == 0
+    assert pace(mut s, 2300) == 0 && s.cursor == 1
+    let next = ingest(mut s, "Any questions?", 0, true, false, 2310)
+    translated(mut s, next[0].id, "יש שאלות?")
+    assert pace(mut s, 2333) == 767 && s.cursor == 1
+    assert pace(mut s, 3100) == 0 && s.cursor == 2
+}
+
+test "the reading deadline survives repeated events and skips accumulated intermediate phrases" {
+    let s = Session { listening: true }
+    let a = ingest(mut s, "One.", 0, true, false, 1000)
+    translated(mut s, a[0].id, "אחת.")
+    assert pace(mut s, 1100) == 0
+    let more = ingest(mut s, "Two.\nThree.", 0, true, false, 1150)
+    translated(mut s, more[1].id, "שלוש.")
+    assert pace(mut s, 1175) == 725 && s.cursor == 0
+    translated(mut s, more[0].id, "שתיים.")
+    assert pace(mut s, 1820) == 80 && s.cursor == 0
+    assert pace(mut s, 1900) == 0 && s.cursor == 2
+    assert transcript(s).contains("Two.\nשתיים.")
+    navigate(mut s, 21, true, 1920)
+    assert s.held.text == "Two." && s.held.translation == "שתיים."
+    assert pace(mut s, 1930) == 0
+    navigate(mut s, 18, false, 1940)
+    assert s.cursor == 2 && !s.reviewing
+}
+
+test "a complete translation replaces a preview immediately and starts the reading window" {
+    let s = Session {}
+    let first = ingest(mut s, "We can meet", 0, false, false, 1000)
+    translated(mut s, first[0].id, "אנחנו יכולים")
+    assert pace(mut s, 1050) == 330
+    assert feed(mut s, "We can meet in", 0, false, 1320).is_empty()
+    assert live_text(s.lines[0], 1320) == "We can meet"
+    assert feed(mut s, "We can meet in June", 0, false, 1490) == "We can meet in"
+    let final = ingest(mut s, "We can meet in June.\nIs that good?", 0, true, false, 1530)
+    translated(mut s, final[0].id, "אנחנו יכולים להיפגש ביוני.")
+    assert pace(mut s, 1600) == 930
+    translated(mut s, final[1].id, "זה טוב?")
+    assert pace(mut s, 1633) == 767 && s.cursor == 0
+    assert pace(mut s, 2400) == 0 && s.cursor == 1
+}
+
+test "one more word can update a slow preview and disabling translation releases the hold" {
+    let s = Session {}
+    let jobs = ingest(mut s, "See you in", 0, false, false, 1000)
+    translated(mut s, jobs[0].id, "נתראה")
+    assert feed(mut s, "See you in June", 0, false, 1650) == "See you in"
+    let pair = ingest(mut s, "See you in June.\nThanks.", 0, true, false, 1700)
+    translated(mut s, pair[0].id, "נתראה ביוני.")
+    assert pace(mut s, 1710) > 0
+    s.translate = false
+    assert pace(mut s, 1750) == 0 && s.cursor == 1
 }
 
 test "a stable draft advances as soon as its matching translation arrives" {

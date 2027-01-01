@@ -40,7 +40,7 @@ To launch Glance and start system audio captions in one step, run `open ~/Applic
 
 Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Words appear as you speak. The last word of a draft can wait up to 380 ms for confirmation. Once two words are visible, Glance can start translating a draft without waiting for the next speech update. It checks more translation options for each completed phrase and saves only that result in the transcript.
 
-Glance moves on as soon as the next stable caption and its translation are ready. If a newer phrase has been waiting for one second, the panel jumps to the latest words even if the translation is still pending. Scroll back to see skipped phrases. All finalized phrases remain in the transcript.
+After the first preview, Glance groups new words to reduce translation rewrites. Each completed translation stays on screen for at least 800 ms before the next phrase takes its place. Both lines switch together. If speech runs ahead, Glance goes straight to the latest ready phrase. Once the reading time is up, a phrase that has waited a second can appear even if its translation is pending. Scroll back to see skipped phrases. All finalized phrases remain in the transcript.
 
 Each trackpad gesture or wheel tick moves one phrase. The time on the left shows how long ago Glance recognized the phrase. Keep the pointer over the notch to keep reading. After two seconds outside the notch, Glance returns to the latest words if speech continued, or returns to the listening strip if the room is quiet. Moving the pointer back cancels the countdown. **Pause reading** and **⌥⌘B** let you stay paused even with the pointer elsewhere. Click **Live** to catch up immediately.
 
