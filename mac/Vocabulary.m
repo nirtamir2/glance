@@ -44,6 +44,58 @@ static BOOL saveList(NSURL *url, NSString *original, NSString *value) {
     return saved;
 }
 
+// Shared hints are input to TinyASR. Exact corrections are private to Glance
+// and operate on complete words in the output, before phrasing or translation.
+static NSString *const CorrectionsKey = @"SpeechCorrections";
+
+static NSDictionary<NSString *,NSString *> *correctionRules(NSString *text) {
+    NSMutableDictionary *rules = NSMutableDictionary.dictionary;
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceCharacterSet;
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line stringByTrimmingCharactersInSet:spaces].length) continue;
+        NSArray *pair = [line componentsSeparatedByString:@"="];
+        if (pair.count != 2 || rules.count >= 32 ||
+            [line rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].length) return nil;
+        NSString *heard = [pair[0] stringByTrimmingCharactersInSet:spaces];
+        NSString *written = [pair[1] stringByTrimmingCharactersInSet:spaces];
+        if (!heard.length || !written.length || heard.length > 64 || written.length > 64 ||
+            rules[heard.lowercaseString]) return nil;
+        rules[heard.lowercaseString] = written;
+    }
+    return rules;
+}
+
+static SpeechCorrection correctionFor(NSString *text) {
+    NSDictionary *rules = correctionRules(text);
+    if (!rules.count) return nil;
+    NSArray *keys = [rules.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [@(b.length) compare:@(a.length)];
+    }];
+    NSMutableArray *choices = NSMutableArray.array;
+    for (NSString *key in keys) [choices addObject:[NSRegularExpression escapedPatternForString:key]];
+    NSString *pattern = [NSString stringWithFormat:@"(?<![\\p{L}\\p{M}\\p{N}_])(?:%@)(?![\\p{L}\\p{M}\\p{N}_])",
+                         [choices componentsJoinedByString:@"|"]];
+    NSRegularExpression *matcher = [NSRegularExpression regularExpressionWithPattern:pattern
+        options:NSRegularExpressionCaseInsensitive error:nil];
+    return ^NSString *(NSString *line) {
+        // A breath marker takes one space in the lookup. Preserve all other
+        // punctuation and apply literal replacements once, without chaining.
+        NSString *lookup = [line stringByReplacingOccurrencesOfString:@"\u2028" withString:@" "];
+        NSArray *hits = [matcher matchesInString:lookup options:0 range:NSMakeRange(0,lookup.length)];
+        if (!hits.count) return [line copy];
+        NSMutableString *result = line.mutableCopy;
+        for (NSTextCheckingResult *hit in hits.reverseObjectEnumerator) {
+            NSString *value = rules[[lookup substringWithRange:hit.range].lowercaseString];
+            if (value) [result replaceCharactersInRange:hit.range withString:value];
+        }
+        return [result copy];
+    };
+}
+
+SpeechCorrection speechCorrection(void) {
+    return correctionFor([NSUserDefaults.standardUserDefaults stringForKey:CorrectionsKey]);
+}
+
 // A menu bar app has no standard Edit menu to dispatch these shortcuts.
 @interface VocabularyText : NSTextView
 @end
@@ -57,13 +109,17 @@ static BOOL saveList(NSURL *url, NSString *original, NSString *value) {
 }
 @end
 
-static NSAlert *editor(NSString *text, NSTextView **field) {
-    NSAlert *alert = NSAlert.new;
-    alert.messageText = @"Speech vocabulary";
-    alert.informativeText = @"Add up to 32 names or terms, one per line. Reblood and Glance share this list on this Mac. Pairly can use it if you turn it on there.";
-    [alert addButtonWithTitle:@"Save"];
-    [alert addButtonWithTitle:@"Cancel"];
-    NSScrollView *box = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,350,182)];
+static NSTextView *addList(NSView *parent, CGFloat y, NSString *label, NSString *hint, NSString *text) {
+    NSTextField *title = [NSTextField labelWithString:label];
+    title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    title.frame = NSMakeRect(0,y+131,376,18);
+    [parent addSubview:title];
+    NSTextField *help = [NSTextField labelWithString:hint];
+    help.font = [NSFont systemFontOfSize:12];
+    help.textColor = NSColor.secondaryLabelColor;
+    help.frame = NSMakeRect(0,y+110,376,18);
+    [parent addSubview:help];
+    NSScrollView *box = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,y,376,104)];
     box.hasVerticalScroller = YES;
     box.borderType = NSBezelBorder;
     NSTextView *view = [[VocabularyText alloc] initWithFrame:(NSRect){NSZeroPoint,box.contentSize}];
@@ -76,11 +132,24 @@ static NSAlert *editor(NSString *text, NSTextView **field) {
     view.textContainerInset = NSMakeSize(6,8);
     view.font = [NSFont systemFontOfSize:14];
     view.string = text;
-    view.accessibilityLabel = @"Names and terms";
+    view.accessibilityLabel = label;
+    view.accessibilityHelp = hint;
     box.documentView = view;
-    alert.accessoryView = box;
-    alert.window.initialFirstResponder = view;
-    *field = view;
+    [parent addSubview:box];
+    return view;
+}
+
+static NSAlert *editor(NSString *text, NSString *rules, NSTextView **field, NSTextView **corrections) {
+    NSAlert *alert = NSAlert.new;
+    alert.messageText = @"Speech vocabulary";
+    alert.informativeText = @"Use up to 32 lines in each list. Changes apply the next time you start captions.";
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    NSView *lists = [[NSView alloc] initWithFrame:NSMakeRect(0,0,376,314)];
+    *field = addList(lists,165,@"Names and terms",@"Shared with Reblood and, if enabled, Pairly on this Mac.",text);
+    *corrections = addList(lists,0,@"Corrections in Glance",@"Fix captions before translation, like Versal = Vercel.",rules);
+    alert.accessoryView = lists;
+    alert.window.initialFirstResponder = *field;
     return alert;
 }
 
@@ -94,11 +163,20 @@ void editSpeechVocabulary(void) {
         [error runModal];
         return;
     }
-    NSTextView *field;
-    NSAlert *alert = editor(original,&field);
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSTextView *field, *corrections;
+    NSAlert *alert = editor(original,[prefs stringForKey:CorrectionsKey] ?: @"",&field,&corrections);
     while (alert.runModal == NSAlertFirstButtonReturn) {
         NSString *terms = normalized(field.string);
-        if (terms && ([original isEqual:terms] || saveList(url,original,terms))) return;
+        if (!correctionRules(corrections.string)) {
+            alert.informativeText = @"Use up to 32 unique corrections like Versal = Vercel. Each side needs 1–64 characters.";
+            continue;
+        }
+        if (terms && ([original isEqual:terms] || saveList(url,original,terms))) {
+            if (corrections.string.length) [prefs setObject:corrections.string forKey:CorrectionsKey];
+            else [prefs removeObjectForKey:CorrectionsKey];
+            return;
+        }
         alert.informativeText = terms ?
             @"Couldn’t save. The list may have changed in another app. Copy your edits and reopen the vocabulary." :
             @"Use up to 32 lines of plain text, each up to 64 characters. Remove tabs and other control characters.";
@@ -114,8 +192,15 @@ void testSpeechVocabulary(NSString *snapshot) {
     NSCAssert(saveList(url,@"",sample) && !saveList(url,@"",@"conflict") && [readList(url) isEqual:sample],@"Save without losing edits");
     NSCAssert(saveList(url,sample,@"") && !readList(url).length,@"Clear terms");
     [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
-    NSTextView *field;
-    NSAlert *alert = editor(sample,&field);
+    NSString *rules = @"Versal = Vercel\nopen coat = OpenCode";
+    SpeechCorrection correct = correctionFor(rules);
+    NSCAssert(!correctionFor(@"") && !correctionRules(@"bad") && !correctionRules(@"=Vercel") &&
+              !correctionRules(@"old = ") && !correctionRules(@"x = y\nX = z"),@"Validate corrections");
+    NSCAssert([correct(@"Versal, OPEN\u2028coat. Universal.") isEqual:@"Vercel, OpenCode. Universal."],@"Match whole phrases");
+    SpeechCorrection literal = correctionFor(@"a = b\nb = c\na b = $1\nC++ = CPP\nורצל = Vercel");
+    NSCAssert([literal(@"A b, a. B! C++ ורצל") isEqual:@"$1, b. c! CPP Vercel"],@"Longest literal match, once");
+    NSTextView *field, *corrections;
+    NSAlert *alert = editor(sample,rules,&field,&corrections);
     [alert layout];
     NSView *view = alert.window.contentView;
     NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];

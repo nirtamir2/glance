@@ -13,6 +13,11 @@ say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/en.wav "I 
 "$app" --smoke build/en.wav en he | tee build/en.txt
 grep -q '15' build/en.txt
 grep -q 'אמרתי' build/en.txt
+# Argument-domain preferences apply only to this process. Both the
+# transcript and the translation must see the corrected phrase.
+"$app" --smoke build/en.wav en he -SpeechCorrections 'I said = You said' | tee build/corrected.txt
+grep -qi '^en.*You said 15' build/corrected.txt
+grep -q '^translation.*אמרת ' build/corrected.txt
 # At this speed the recognizer can commit both final sentences in one event.
 say -v Samantha -r 290 --file-format=WAVE --data-format=LEI16@16000 -o build/fast.wav \
   "Please write down the address before you leave because the meeting has moved to the office near the train station. We need to bring the tickets and make sure everyone arrives by seven. If you have any questions just call me on the way and I will meet you outside. Thank you for your help."

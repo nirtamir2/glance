@@ -110,6 +110,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     BOOL automatic, checkingAgain;
     NSInteger previousLanguage, firstGuess;
     NSString *terms;
+    SpeechCorrection correct;
     double committedThrough;
     NSMutableData *pending, *probe;
     NSUInteger probeStart, received, decodedThrough;
@@ -137,6 +138,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     if (!self) return nil;
     emit = [output copy];
     terms = speechVocabulary();
+    correct = speechCorrection();
     char error[512] = {};
     NSString *vadPath = resource(@"silero_vad.onnx");
     previousLanguage = -1;
@@ -183,7 +185,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
         hasOpenWords = open.count > 0;
         double end = MAX(committedThrough,[open.lastObject[@"end"] doubleValue]);
         decodedThrough = MAX(decodedThrough,(NSUInteger)llround(end*SpeechRate));
-        if (line.length) emit(final, source, [line copy]);
+        if (line.length) emit(final, source, correct ? correct(line) : [line copy]);
     }
 }
 

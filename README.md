@@ -30,6 +30,8 @@ Open **Vocabulary** beside **Manage downloads** in the menu bar. Add up to 32 na
 
 Reblood and Glance share this plain-text list at `~/Library/Application Support/Speech Vocabulary/terms.txt` on this Mac. Pairly can read it when you opt in. The list is never populated from audio or screen history.
 
+For a recurring mistake, add a line such as `Versal = Vercel` under **Corrections in Glance**. Glance replaces matching whole words or phrases in captions before translation. Matching ignores case and prefers the longest match. Corrections apply to all spoken languages starting with the next session. You can save up to 32 rules with 64 characters per side. These rules stay in Glance’s local preferences, separate from the shared list.
+
 ### Language packs
 
 The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. When the language is uncertain, Glance listens for up to half a second longer before switching. A close call keeps the previous language. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
