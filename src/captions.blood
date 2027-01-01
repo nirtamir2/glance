@@ -44,6 +44,7 @@ priv struct Session {
     position: u64 = 0
     language: u64 = 0
     target: u64 = 1
+    audio: u64 = 0
     visible: bool = false
 }
 

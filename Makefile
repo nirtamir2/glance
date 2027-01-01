@@ -2,10 +2,11 @@ export PATH := $(HOME)/.blood/bin:$(HOME)/.cargo/bin:$(PATH)
 export MACOSX_DEPLOYMENT_TARGET := 15.0
 export RUSTUP_TOOLCHAIN ?= stable
 APP := build/Glance.app
+ARCHIVE := $(dir $(APP))Glance.zip
 BIN := $(APP)/Contents/MacOS/Glance
 RES := $(APP)/Contents/Resources
 
-.PHONY: all check test test-overlay test-site clean zip run
+.PHONY: all check test test-audio test-overlay test-site clean zip run
 all: $(APP)/Contents/_CodeSignature/CodeResources
 
 .deps/ready: scripts/deps.sh scripts/native.sh scripts/models.py scripts/models.sha256
@@ -35,7 +36,7 @@ $(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance
 	cp mac/Info.plist $(APP)/Contents/
 	cp build/Glance.icns assets/languages.json .deps/models/silero_vad.onnx .deps/models/tinylid.bin $(RES)/
 	cp -R assets/Providers $(RES)/
-	bash scripts/licenses.sh
+	bash scripts/licenses.sh "$(RES)/Licenses"
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)
 
@@ -45,9 +46,14 @@ check: .deps/sparkle/ready build/libglancemt.a
 	plutil -lint mac/Info.plist
 	clang -Wall -Werror -fobjc-arc -F.deps/sparkle -I.deps/tinyasr/include -fsyntax-only mac/*.m
 
-test: check all
+test: check all test-audio
 	blood test
-	bash tests/smoke.sh
+	bash tests/smoke.sh "$(BIN)"
+
+test-audio:
+	mkdir -p build
+	clang -Wall -Werror -fobjc-arc -Imac tests/audio-input.m -framework AppKit -framework AVFoundation -framework CoreAudio -framework AudioToolbox -o build/audio-test
+	build/audio-test
 
 test-overlay: all
 	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
@@ -60,8 +66,8 @@ run: all
 	open $(APP)
 
 zip: test
-	ditto -c -k --keepParent --noextattr --noqtn $(APP) build/Glance.zip
-	cd build && shasum -a 256 Glance.zip > Glance.zip.sha256
+	ditto -c -k --keepParent --noextattr --noqtn $(APP) $(ARCHIVE)
+	cd $(dir $(APP)) && shasum -a 256 Glance.zip > Glance.zip.sha256
 
 clean:
 	rm -rf build

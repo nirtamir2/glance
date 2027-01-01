@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-app=build/Glance.app/Contents/MacOS/Glance
+app=${1:-build/Glance.app/Contents/MacOS/Glance}
 mkdir -p build
 export GLANCE_MODEL_DIR="${GLANCE_MODEL_DIR:-$PWD/build/test-models}"
 "$app" --download auto he

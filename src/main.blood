@@ -10,13 +10,16 @@ priv extern service Mac {
     fn open() -> u64 = "gc_open"
     fn next() -> Event = "gc_next"
     fn read(mut bytes: [u8]) -> u64 = "gc_read"
-    fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64, review: u64) = "gc_status"
+    fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64, audio: u64, review: u64) = "gc_status"
     fn show(text: [u8], second: [u8], position: u64, dual: bool, cursor: u64, seen: u64, paused: bool, delay: u64) = "gc_show"
     fn preview(position: u64, language: u64, translate: bool, play: bool) = "gc_preview"
     fn suggest(context: [u8], resume_after: bool) = "gc_suggest"
     fn hide() = "gc_hide"
     fn quiet(position: u64, dual: bool) = "gc_quiet"
-    fn start(lang: u64) = "gc_start"
+    fn start(lang: u64, audio: u64) = "gc_start"
+    fn reader_open() -> bool = "gc_reader_open"
+    fn reader_row(index: u64, text: [u8], second: [u8]) = "gc_reader_row"
+    fn reader_reset() = "gc_reader_reset"
     fn stop() = "gc_stop"
     fn target() -> u64 = "gc_target"
     fn translating() -> bool = "gc_translating"
@@ -52,6 +55,12 @@ priv fn display(mut s: Session) needs { Mac } {
     }
 }
 
+priv fn send_row(s: Session, i: u64) needs { Mac } {
+    let row = s.lines[i]
+    let he = if row.shown == row.text { row.translation.clone() } else { "" }
+    Mac.reader_row(i, row.text, he)
+}
+
 // UI commands and worker responses have a single owner on the main thread.
 priv fn handle(mut s: Session, e: Event) needs { Mac } {
     if e.kind == 1 && !s.stopping {
@@ -62,7 +71,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         } else {
             s.previewing = false
             s.starting = true
-            Mac.start(s.language)
+            Mac.start(s.language, s.audio)
         }
     } else if e.kind == 2 {
         s.position = e.arg
@@ -99,13 +108,17 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.export_text(transcript(s), e.kind == 7)
     } else if e.kind == 8 {
         reset(mut s)
+        Mac.reader_reset()
         Mac.hide()
     } else if (e.kind == 9 || e.kind == 10 || e.kind == 24) && s.listening {
+        let before = s.committed
         let jobs = ingest(mut s, payload(), e.arg, e.kind != 9, e.kind == 24, Mac.now())
+        for i in before..s.committed { send_row(s, i) }
         for job in jobs { Mac.request(job.text, job.id, job.complete, job.source) }
         if !s.reviewing && e.kind != 24 { display(mut s) }
     } else if e.kind == 11 {
         let row = translated(mut s, e.arg, payload())
+        if row > 0 && row <= s.committed { send_row(s, row - 1) }
         let live_update = s.visible && !s.reviewing && row > s.cursor
         let held_update = s.reviewing && (row == s.cursor + 1 || s.held.id == e.arg)
         if s.translate && (live_update || held_update) {
@@ -141,6 +154,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         display(mut s)
         Mac.alert(payload())
     } else if e.kind == 16 {
+        if s.starting && !s.stopping { Mac.reader_reset() }
         ready(mut s)
         if s.listening && s.translate { Mac.prepare_translation() }
     } else if (e.kind == 17 || e.kind == 18 || e.kind == 21 || e.kind == 22) && s.listening && !s.stopping {
@@ -148,6 +162,10 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         navigate(mut s, e.kind, e.arg == 1, Mac.now())
         display(mut s)
         if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true, s.held.source) }
+    } else if e.kind == 19 && !s.listening && !s.starting && !s.stopping && e.arg <= 2 {
+        s.audio = e.arg
+    } else if e.kind == 20 && Mac.reader_open() {
+        for i in 0..s.committed { send_row(s, i) }
     }
 }
 
@@ -156,7 +174,7 @@ pub fn main() {
         let prefs = Mac.open()
         let s = Session { position: prefs % 10, language: prefs / 10, translate: Mac.translating(), target: Mac.target() }
         while true {
-            Mac.status(s.listening, s.starting, s.stopping, s.position, s.language, s.translate, s.committed, review_state(s))
+            Mac.status(s.listening, s.starting, s.stopping, s.position, s.language, s.translate, s.committed, s.audio, review_state(s))
             let e = Mac.next()
             if e.kind == 0 { break }
             handle(mut s, e)

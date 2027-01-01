@@ -20,6 +20,7 @@ static uint64_t displayedIndex, seenAt;
 static BOOL hasPhrase, handlingShortcut, keyboardAction;
 static CGFloat cameraInset;
 static PanelMotion *panelMotion;
+static AudioSource audioSource;
 static NSTextField *original, *translation;
 static CaptionStream *speechStream, *translationStream;
 static NSTimer *previewStep;
@@ -340,7 +341,8 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     liveButton.frame = NSMakeRect(right-64-(surface.replyButton ? 32 : 0),bleed+h+floor((inset-30)/2),66,30);
     replyLine.frame = NSMakeRect(pad+24,bleed,inner,extra);
     replyLine.hidden = !reply;
-    surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" : @"Mac audio";
+    surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" :
+                   audioSource == SystemSound ? @"Mac audio" : audioSource == Microphone ? @"Mic" : @"Mac + mic";
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = speechBase(choice.source).uppercaseString;
     if ([choice.source isEqual:@"auto"]) from = compact ? @"AUTO" : rtl ? @"HE" : @"EN";
@@ -718,25 +720,28 @@ uint64_t gc_open(void) {
 
 uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
 
-void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showTranslation, uint64_t count, uint64_t review) {
+void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showTranslation, uint64_t count, uint64_t source, uint64_t review) {
     @autoreleasepool {
         BOOL changed = starting != preparing || live != recording;
         static BOOL initialized;
         if (initialized && !changed && finishing == stopping && position == layout &&
-            language == lang && bilingual == showTranslation && lineCount == count && reviewState == review) return;
+            language == lang && bilingual == showTranslation && lineCount == count && audioSource == source && reviewState == review) return;
         initialized = YES;
         reviewState = review;
+        audioSource = source;
         starting = preparing;
         live = recording;
         if (changed) {
             sampleReady = NO;
             clearReply();
-            item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
+            NSString *symbol = recording ? (audioSource == SystemSound ? @"waveform.circle.fill" : @"mic.circle.fill") : @"captions.bubble";
+            item.button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
+            NSString *sourceText = [NSString stringWithFormat:@"Listening to %@…",sourceName(audioSource).lowercaseString];
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? sourceText : @"Glance · Live captions";
             if ((preparing || recording) && !stopping) {
                 if (layout == 0) gc_quiet(layout,showTranslation);
-                else render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showTranslation);
+                else render(preparing ? @"Starting…" : sourceText, @"",NO,layout,showTranslation);
             }
             if (recording) {
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
@@ -757,7 +762,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         position = layout;
         language = lang;
         lineCount = count;
-        updateControls(live, starting, finishing, !blockedShortcut, historyKey != NULL, position, language, bilingual, lineCount, reviewState);
+        updateControls(live, starting, finishing, !blockedShortcut, historyKey != NULL, position, language, bilingual, lineCount, audioSource, reviewState);
+        updateReader(live,lineCount);
     }
 }
 

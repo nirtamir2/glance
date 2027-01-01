@@ -8,6 +8,7 @@
 #import "CaptionStream.m"
 #import "CaptionFlow.m"
 #import "PanelMotion.m"
+#import "Transcript.m"
 #import "Notch.m"
 #import "Phrases.m"
 #import "Host.m"
@@ -91,6 +92,10 @@ static void snap(NSView *view,NSString *file){
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES];
 }
+static void settleMotion(void) {
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.32]];
+}
+
 #define UTF8(s) (const uint8_t *)s.UTF8String, [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
 #import "notch-motion.m"
 #import "replies.m"
@@ -256,6 +261,77 @@ static void testFastSpeech(void) {
     }
 }
 
+static void testPopoverMotion(void) {
+    // Isolate this close/reopen sequence from clicks in other Mac apps.
+    NSPopoverBehavior behavior = popover.behavior;
+    popover.behavior = NSPopoverBehaviorApplicationDefined;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,36,24)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    NSRect area = NSScreen.mainScreen.visibleFrame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(area),NSMaxY(area))];
+    NSButton *button = [NSButton buttonWithTitle:@"G" target:nil action:NULL];
+    window.contentView = button;
+    [window orderFrontRegardless];
+    showControls(button);
+    NSView *view = controls.view;
+    NSCAssert(popover.shown && view.window,@"Menu displayed");
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        CAAnimation *entry = [view.layer animationForKey:@"presentation"];
+        NSCAssert(entry.duration == .2,@"Open from menu bar");
+    }
+    settleMotion();
+    showControls(button);
+    NSCAssert(controls.motion.closing && view.window.ignoresMouseEvents,@"Exiting menu cannot intercept clicks");
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+        NSCAssert([view.layer animationForKey:@"presentation"].duration == .15,@"Shorter exit");
+    showControls(button);
+    settleMotion();
+    NSCAssert(popover.shown && !controls.motion.closing && !view.window.ignoresMouseEvents &&
+              view.window.alphaValue > .99,@"Reopen state shown=%d closing=%d ignores=%d alpha=%g",
+              popover.shown,controls.motion.closing,view.window.ignoresMouseEvents,view.window.alphaValue);
+    [popover performClose:nil];
+    settleMotion();
+    NSCAssert(!popover.shown && !controls.motion.closing,@"Close completes and resets");
+    popover.behavior = behavior;
+    [window orderOut:nil];
+}
+
+static void testReader(void) {
+    updateReader(YES,3);
+    NSCAssert(gc_reader_open(), @"Opening requests the session");
+    [reader setRow:0 original:@"Could we move the meeting to Thursday?" translated:@""];
+    [reader setRow:1 original:@"I have another call." translated:@"יש לי שיחה נוספת."];
+    [reader setRow:2 original:@"On Wednesday morning." translated:@"ביום רביעי בבוקר."];
+    [reader setRow:0 original:@"Could we move the meeting to Thursday?" translated:@"נוכל להעביר את הפגישה ליום חמישי?"];
+    NSCAssert([reader.text.string containsString:@"חמישי?\nI have another call."],@"Late translation fills the correct row");
+    NSCAssert(!gc_reader_open(),@"Already following");
+    snap(reader.window.contentView,@"build/reader.png");
+    [reader toggleFollow:nil];
+    NSString *snapshot = reader.text.string.copy;
+    [reader setRow:1 original:@"I have another call." translated:@"תיקון"];
+    [reader setRow:3 original:@"Next" translated:@""];
+    updateReader(YES,4);
+    NSCAssert([reader.text.string isEqual:snapshot] && [reader.status.stringValue containsString:@"1 new"], @"Pause keeps a stable snapshot");
+    [reader toggleFollow:nil];
+    NSCAssert([events.lastObject[0] integerValue] == ReadTranscript, @"Return to live requests current rows");
+    NSCAssert(gc_reader_open() && !reader.paused && !reader.text.string.length,@"Ready for fresh snapshot");
+    for (NSUInteger i = 0; i < 30; i++)
+        [reader setRow:i original:@"Testing with a longer conversation." translated:@"בדיקת שיחה ארוכה יותר."];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+    NSCAssert(NSMinY(reader.scroll.documentVisibleRect) > 0,@"Reader follows the latest line");
+    [reader.scroll.contentView scrollToPoint:NSZeroPoint];
+    NSCAssert(reader.paused,@"Scroll back pauses following");
+    updateReader(NO,31);
+    NSCAssert([reader.follow.title isEqual:@"Show latest"],@"Can still catch up after stopping");
+    snap(reader.window.contentView,@"build/paused.png");
+    gc_reader_reset();
+    NSCAssert(!reader.text.string.length && !reader.offsets.count && !reader.paused,@"Clearing removes reader contents");
+    [reader.window performClose:nil];
+    NSCAssert(reader.motion.closing,@"Reader exits with motion");
+    settleMotion();
+    NSCAssert(!reader.window.visible && !reader.motion.closing,@"Reader exit completes");
+}
+
 #import "downloads.m"
 
 int main() {
@@ -289,7 +365,7 @@ int main() {
         prepareControls();
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;
-        updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
+        updateControls(NO,NO,NO,YES,NO,0,2,YES,0,SystemSound,NO);
         NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
         NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
         NSSize idleSize = controls.menuSize;
@@ -299,8 +375,23 @@ int main() {
                   @"Selected placement and capture status available");
         snap(controls.view,@"build/controls.png");
         events = NSMutableArray.array;
+        NSCAssert(controls.sources.enabled && !controls.readerButton.enabled && controls.sources.selectedSegment == SystemSound,
+                  @"Start with the microphone off");
+        for (AudioSource source = SystemSound; source <= BothSources; ++source) {
+            NSCAssert([[controls.sources labelForSegment:source] isEqual:sourceName(source)],@"Every audio source is visible");
+            controls.sources.selectedSegment = source;
+            [controls.sources sendAction:controls.sources.action to:controls.sources.target];
+            NSCAssert(events.count == 1 && [events[0][0] integerValue] == InputSource && [events[0][1] unsignedIntegerValue] == source,
+                      @"Choosing an input only sets the source");
+            [events removeAllObjects];
+        }
+        updateControls(NO,YES,NO,YES,NO,0,2,YES,0,BothSources,0);
+        NSCAssert(!controls.sources.enabled && controls.sources.selectedSegment == BothSources,@"Lock both inputs during startup");
+        updateControls(NO,YES,YES,YES,NO,0,2,YES,0,BothSources,0);
+        NSCAssert(!controls.sources.enabled,@"Keep the input locked while cancelling");
         NSCAssert(!controls.clear.enabled && !controls.history.enabled, @"Unavailable actions");
-        updateControls(NO,NO,NO,YES,NO,2,1,YES,8,YES);
+        updateControls(NO,NO,NO,YES,NO,2,1,YES,8,Microphone,YES);
+        NSCAssert(controls.sources.enabled && controls.sources.selectedSegment == Microphone,@"Ready to use the microphone");
         [choice chooseSource:@"he"];
         choice.target = @"en";
         [controls showChoice];
@@ -318,16 +409,17 @@ int main() {
         [controls act:controls.clear];
         [controls act:controls.clear];
         NSCAssert(events.count == 1 && [events[0][0] integerValue] == Clear, @"Confirmed clear");
-        updateControls(YES,NO,NO,YES,YES,0,2,YES,0,YES);
+        updateControls(YES,NO,NO,YES,YES,0,2,YES,0,BothSources,YES);
         NSSize liveSize = controls.menuSize;
         NSCAssert(!controls.history.hidden && !controls.clipButton.hidden &&
                   liveSize.height - NSMaxY(controls.start.frame) == topInset,@"Live controls expand below settings");
         NSCAssert(controls.history.enabled && !controls.clipButton.enabled,@"Freeze the first draft without exporting it");
-        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,YES);
+        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,YES);
+        NSCAssert(!controls.sources.enabled && controls.readerButton.enabled,@"Input locked, transcript available");
         NSCAssert(NSEqualSizes(liveSize,controls.menuSize),@"First caption keeps the controls in place");
         [controls act:controls.history];
         NSCAssert([events.lastObject[0] integerValue] == LookBack, @"Peek");
-        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,CanPause|Paused|CanRewind|CanAdvance);
+        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|Paused|CanRewind|CanAdvance);
         NSCAssert(controls.previous.enabled && controls.next.enabled,@"Step through captured speech");
         [controls act:controls.previous];
         NSCAssert([events.lastObject[0] integerValue] == PreviousCaption,@"Previous");
@@ -336,12 +428,13 @@ int main() {
         snap(controls.view,@"build/review.png");
         [controls act:controls.history];
         NSCAssert([events.lastObject[0] integerValue] == ReturnToLive, @"Resume");
-        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,CanPause|CanRewind);
+        updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|CanRewind);
         snap(controls.view,@"build/live.png");
-        updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
+        updateControls(NO,NO,NO,YES,NO,0,2,YES,0,SystemSound,NO);
         NSCAssert(NSEqualSizes(idleSize,controls.menuSize) && NSEqualSizes(idleSize,popover.contentSize),
                   @"Empty sessions return to the original size");
         p.contentView = nil;
+        testPopoverMotion();
         preparePanel();
         [choice chooseSource:@"es"];
         choice.target = @"en";
@@ -392,6 +485,7 @@ int main() {
         }
         gc_hide();
         NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
+        testReader();
         testDownloads();
     }
 }

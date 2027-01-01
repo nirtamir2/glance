@@ -2,6 +2,7 @@
 #import "Glance.h"
 #import "Copilot.h"
 #import "MenuPage.h"
+#import "PanelMotion.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned c) {
@@ -162,9 +163,11 @@ static void drawSymbol(NSString *name, NSColor *ink, NSRect box) {
 @end
 
 static NSPopover *popover;
-@interface Controls : MenuPage
+@interface Controls : MenuPage <NSPopoverDelegate>
+@property PanelMotion *motion;
+@property NSSegmentedControl *sources;
 @property CaptureButton *start;
-@property MenuAction *sample, *clipButton, *save, *clear;
+@property MenuAction *sample, *clipButton, *save, *clear, *readerButton;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *summary, *translationLabel;
 @property NSBox *transcriptDivider;
@@ -244,21 +247,21 @@ static NSPopover *popover;
 }
 
 - (void)loadView {
-    [self makeView:376];
+    [self makeView:417];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,332,32,32);
+    icon.frame = NSMakeRect(15,373,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(52,339,118,20) size:15 color:0xf7f7fa];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,333,85,30) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,380,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,374,85,30) action:SuggestReply];
     prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
         return !self.languages.enabled || self.download != nil;
     }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,332,32,32) action:Quit];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,373,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,258,322,64)];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,299,322,64)];
     _start.title = @"Start captions";
     _start.symbol = @"play.fill";
     _start.target = self;
@@ -266,6 +269,15 @@ static NSPopover *popover;
     _start.tag = Toggle;
     _start.bordered = NO;
     [self.view addSubview:_start];
+    _sources = [NSSegmentedControl segmentedControlWithLabels:@[sourceName(SystemSound),sourceName(Microphone),sourceName(BothSources)]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(act:)];
+    _sources.tag = InputSource;
+    _sources.frame = NSMakeRect(18,258,318,32);
+    _sources.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _sources.segmentDistribution = NSSegmentDistributionFillEqually;
+    [_sources setAccessibilityLabel:@"Audio source"];
+    [self.view addSubview:_sources];
+
     [self setting:@"Spoken language" symbol:@"captions.bubble" y:220];
     _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:182];
     _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,215,179,28)];
@@ -330,7 +342,9 @@ static NSPopover *popover;
     _next = [self button:@"" symbol:@"chevron.right" frame:NSMakeRect(300,88,36,35) action:NextCaption];
     _next.toolTip = @"Next phrase";
     [_next setAccessibilityLabel:_next.toolTip];
-    _summary = [self text:@"" frame:NSMakeRect(16,50,322,17) size:11.5 color:0xadadba];
+    _readerButton = [self button:@"Transcript" symbol:@"text.alignleft" frame:NSMakeRect(228,44,115,30) action:ReadTranscript];
+    _readerButton.toolTip = @"Read the full transcript, pause scrolling or return to live captions.";
+    _summary = [self text:@"" frame:NSMakeRect(16,50,210,17) size:11.5 color:0xadadba];
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(8,10,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(101,10,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(258,10,86,30) action:Clear];
@@ -352,6 +366,7 @@ static NSPopover *popover;
     _history.hidden = _previous.hidden = _next.hidden = !live;
     _summary.hidden = _transcriptDivider.hidden = empty;
     _clipButton.hidden = _save.hidden = _clear.hidden = empty;
+    _readerButton.hidden = empty;
     NSSize size = self.menuSize;
     [self.view setFrameSize:size];
     if (popover.contentViewController == self) popover.contentSize = size;
@@ -517,6 +532,14 @@ static NSPopover *popover;
     _clear.title = @"Clear";
     _clear.toolTip = @"Clear transcript";
 }
+- (BOOL)popoverShouldClose:(NSPopover *)sender {
+    if (![_motion shouldAnimate]) return YES;
+    [_motion dismiss:sender.contentViewController.view completion:^{ [sender close]; }];
+    return NO;
+}
+- (void)popoverDidClose:(NSNotification *)notification {
+    [_motion reset:popover.contentViewController.view];
+}
 - (void)viewDidDisappear {
     [super viewDidDisappear];
     [self cancelClear];
@@ -556,8 +579,9 @@ static NSPopover *popover;
         return;
     }
     [self cancelClear];
-    NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location : 0;
-    if (kind == Toggle || kind == SaveText) [popover performClose:nil];
+    NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location :
+                     kind == InputSource ? _sources.selectedSegment : 0;
+    if (kind == Toggle || kind == SaveText || kind == ReadTranscript) [popover performClose:nil];
     post(kind,arg,nil);
 }
 @end
@@ -591,7 +615,10 @@ void confirmCopy(void) {
 
 void prepareControls(void) {
     controls = [Controls new];
+    controls.motion = PanelMotion.new;
     popover = NSPopover.new;
+    popover.animates = NO;
+    popover.delegate = controls;
     popover.contentViewController = controls;
     popover.behavior = NSPopoverBehaviorTransient;
     popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -599,22 +626,34 @@ void prepareControls(void) {
 }
 
 void showControls(NSButton *anchor) {
-    popover.animates = NSApp.currentEvent.type == NSEventTypeLeftMouseUp &&
-                       !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-    if (popover.shown) [popover performClose:nil];
-    else [popover showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMinY];
+    if (popover.shown && !controls.motion.closing) {
+        [popover performClose:nil];
+        return;
+    }
+    if (!popover.shown) [popover showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMinY];
+    NSView *view = popover.contentViewController.view;
+    NSPoint tip = [anchor.window convertPointToScreen:[anchor convertPoint:NSMakePoint(NSMidX(anchor.bounds),0) toView:nil]];
+    CGFloat x = [view convertPoint:[view.window convertPointFromScreen:tip] fromView:nil].x;
+    [controls.motion show:view from:NSMakePoint(MAX(0, MIN(NSWidth(view.bounds),x)),NSHeight(view.bounds))];
 }
 
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
-                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review) {
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, AudioSource source, ReviewState review) {
     NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop captions" : @"Start captions";
     controls.start.symbol = live || starting ? @"stop.fill" : @"play.fill";
     controls.start.active = live || starting;
     controls.start.title = title;
     controls.start.shortcut = hasShortcut ? @"⌥⌘G" : @"";
     controls.start.enabled = !finishing;
-    controls.idleNote = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
-        @"System audio · Listening" : @"System audio · On device";
+    controls.idleNote = [NSString stringWithFormat:@"%@ · %@",sourceName(source),
+        finishing ? @"Finishing…" : starting ? @"Starting…" : live ? @"Listening" : @"On device"];
+    controls.sources.enabled = !live && !starting && !finishing;
+    controls.sources.selectedSegment = source;
+    NSString *locked = controls.sources.enabled ? nil : @"Stop captions to change the audio source.";
+    [controls.sources setToolTip:locked ?: @"Capture Mac audio only. Microphone off." forSegment:SystemSound];
+    [controls.sources setToolTip:locked ?: @"Use the default microphone. Glance asks for access when you start." forSegment:Microphone];
+    [controls.sources setToolTip:locked ?: @"Capture Mac audio and your microphone together. Use headphones to avoid echo." forSegment:BothSources];
+    controls.readerButton.enabled = count > 0 || live;
     controls.history.shortcut = hasHistoryKey ? @"⌥⌘B" : @"";
     controls.history.enabled = (review & CanPause) != 0;
     controls.history.active = (review & Paused) != 0;
@@ -640,7 +679,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];
     [controls updateFooterForLive:live count:count];
-    controls.summary.stringValue = count ? [NSString stringWithFormat:@"%lu caption%@ · %@",(unsigned long)count,
-        count == 1 ? @"" : @"s", live ? @"In memory" : @"Save before your next session"] :
+    controls.summary.stringValue = count ? [NSString stringWithFormat:@"%lu caption%@ · In memory",(unsigned long)count,
+        count == 1 ? @"" : @"s"] :
         live ? @"Waiting for the first caption…" : @"";
 }

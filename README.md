@@ -1,7 +1,7 @@
 <p align="center"><img width="82" alt="Glance" src="site/glance.svg"></p>
 <h1 align="center">Glance</h1>
 
-<p align="center">Live multilingual captions for the audio playing on your Mac.<br>Choose a spoken language and an optional translation. Both run on device.</p>
+<p align="center">Live multilingual captions for Mac audio, your microphone or both.<br>Choose a spoken language and an optional translation. Both run on device.</p>
 
 <p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg">Download for Mac</a> · <a href="https://glance.nirtamir.com/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
@@ -14,11 +14,12 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 1. Download [**Glance.dmg**](https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg), open it and drag Glance to Applications. Or install with Homebrew: `brew install --cask nirtamir2/tap/glance`. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. A zip is also on the [latest release](https://github.com/nirtamir2/glance/releases/latest) page. You can also build from source below.
 2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
 3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
-4. Press **⌥⌘G** or choose **Start captions**. Allow system audio capture when macOS asks. Play a conversation, video or podcast. Glance listens to all apps, including notifications. It does not open the microphone.
+   In the row below **Start captions**, choose **System audio** for apps and calls, **Microphone** for your Mac’s default input, or **System + mic** for both sides of a call. Stop captions before switching sources. When you use both, headphones help prevent echo and both voices share one transcript without speaker labels.
+4. Press **⌥⌘G** or choose **Start captions**. Allow access to your selected sources when macOS asks.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
-6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
+6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
 
-If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If your input device changes, start captions again. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
 ### Updates
 
@@ -56,6 +57,8 @@ Each trackpad gesture or wheel tick moves one phrase. The time on the left shows
 
 New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to skip the notch movement and show each new word at full contrast.
 
+To read at your own pace, open **Transcript** and scroll up or choose **Pause scrolling**. Glance counts new captions as you read. Only completed captions and their translations go into the transcript.
+
 ### Placement
 
 - **Notch** shows the audio source and languages beside the camera while listening. The first words expand the panel. After six seconds of silence it folds back to the listening strip. Stop captions to hide it. Hold **⌥ Option** to pass clicks and scrolling through to the app underneath. Hold it over the top edge to reveal menu items behind the notch. On a display without a camera cutout the panel sits below the menu bar.
@@ -76,7 +79,9 @@ While captions or a preview are active, Glance prepares the selected provider wi
 
 ### Privacy and limitations
 
-Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Only your preferences persist automatically. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
+Glance launches with listening off and **System audio** selected. System audio includes sounds from all apps, including notifications. Glance requests microphone access only when you start a mode that uses it. The selection remains in effect until you change it or quit.
+
+Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Draft translations can change as Glance hears more of the sentence. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
@@ -95,11 +100,11 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 ## How it works
 
-[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay and [menu controls](mac/Controls.m). The [Core Audio tap](mac/Audio.m) feeds a bounded ring buffer, then a worker resamples to mono at 16 kHz. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
+[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+Run `make test-audio` to check mixing with synthetic inputs. Run `make test-overlay` in a graphical macOS session to check the menu, transcript reader and caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## Mac releases
 

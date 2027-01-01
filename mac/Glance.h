@@ -5,14 +5,18 @@
 typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
-    AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
+    AudioReady, LookBack, ReturnToLive, InputSource, ReadTranscript, PreviousCaption, NextCaption, AdvancePhrase, FinalWithTail,
     ReviewExpired, SuggestReply
 };
+typedef NS_ENUM(uint64_t, AudioSource) { SystemSound, Microphone, BothSources };
+static inline NSString *sourceName(AudioSource source) {
+    return @[@"System audio", @"Microphone", @"System + mic"][source];
+}
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
 void gc_stop(void);
 void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *));
-void gc_start(uint64_t lang);
+void gc_start(uint64_t lang, uint64_t source);
 BOOL speechReady(void);
 void showLanguageSetup(NSButton *anchor);
 void downloadLanguages(NSButton *anchor);
@@ -32,4 +36,5 @@ void prepareControls(void);
 void confirmCopy(void);
 void showControls(NSButton *anchor);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
-                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review);
+                    NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, AudioSource source, ReviewState review);
+void updateReader(BOOL live, NSUInteger count);

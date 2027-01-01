@@ -5,7 +5,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <stdatomic.h>
 
-// Core Audio writes to this single-producer ring. Only the worker resamples,
+// Each audio source has a separate single-producer ring. Only the worker resamples,
 // decodes or allocates buffers. System sound is never sent to a file.
 enum { Capacity = 131072, Chunk = 4096 };
 typedef struct {
@@ -13,20 +13,17 @@ typedef struct {
     float samples[Capacity];
 } Ring;
 
-@interface Sound : NSObject {
-    AudioObjectID tap, aggregate;
-    AudioDeviceIOProcID proc;
+@interface AudioFeed : NSObject {
+@public
     Ring ring;
-    dispatch_queue_t worker;
-    dispatch_source_t wake;
-    Recognizer *decoder;
+@private
     AVAudioConverter *converter;
     AVAudioPCMBuffer *input, *output;
-    BOOL running;
 }
+@property(readonly) NSMutableData *pending;
+- (instancetype)initWithRate:(double)rate;
+- (NSError *)drain;
 @end
-
-static Sound *active;
 
 static void receive(Ring *r, const AudioBufferList *list) {
     if (!list || list->mNumberBuffers == 0) return;
@@ -42,36 +39,99 @@ static void receive(Ring *r, const AudioBufferList *list) {
     atomic_store(&r->write,start+n);
 }
 
-@implementation Sound
-- (void)drain {
-    @autoreleasepool {
-        uint64_t end = atomic_load(&ring.write);
-        uint64_t at = atomic_load(&ring.read);
-        while (at < end) {
-            unsigned n = (unsigned)MIN(MIN(Chunk,end-at),Capacity-(at%Capacity));
-            input.frameLength = n;
-            memcpy(input.floatChannelData[0],ring.samples+(at%Capacity),n*sizeof(float));
-            at += n;
-            atomic_store(&ring.read,at);
-            __block BOOL consumed = NO;
-            NSError *error = nil;
-            output.frameLength = 0;
-            [converter convertToBuffer:output error:&error withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count, AVAudioConverterInputStatus *status) {
-                if (consumed) { *status = AVAudioConverterInputStatus_NoDataNow; return nil; }
-                consumed = YES;
-                *status = AVAudioConverterInputStatus_HaveData;
-                return self->input;
-            }];
-            if (error) {
-                dispatch_async(dispatch_get_main_queue(), ^{ if (active==self && self->running) [self end:error.localizedDescription]; });
-                return;
+@implementation AudioFeed
+- (instancetype)initWithRate:(double)rate {
+    if (!(self = [super init]) || !(rate > 0)) return nil;
+    AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
+    AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
+    input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
+    output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:speech frameCapacity:ceil(Chunk*16000/rate)+128];
+    converter = [[AVAudioConverter alloc] initFromFormat:native toFormat:speech];
+    if (!input || !output || !converter) return nil;
+    _pending = NSMutableData.data;
+    return self;
+}
+- (NSError *)drain {
+    uint64_t end = atomic_load(&ring.write);
+    uint64_t at = atomic_load(&ring.read);
+    while (at < end) {
+        unsigned n = (unsigned)MIN(MIN(Chunk,end-at),Capacity-(at%Capacity));
+        input.frameLength = n;
+        memcpy(input.floatChannelData[0],ring.samples+(at%Capacity),n*sizeof(float));
+        at += n;
+        atomic_store(&ring.read,at);
+        __block BOOL consumed = NO;
+        NSError *error = nil;
+        output.frameLength = 0;
+        [converter convertToBuffer:output error:&error withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount count, AVAudioConverterInputStatus *status) {
+            if (consumed) { *status = AVAudioConverterInputStatus_NoDataNow; return nil; }
+            consumed = YES;
+            *status = AVAudioConverterInputStatus_HaveData;
+            return self->input;
+        }];
+        if (error) return error;
+        if (output.frameLength) [_pending appendBytes:output.floatChannelData[0] length:output.frameLength*sizeof(float)];
+    }
+    return nil;
+}
+@end
+
+// The tap and microphone can run at different rates and callback sizes. Mix
+// after resampling. Limit the wait for a missing partner to 100 ms, and send
+// any unpaired tail on stop. Single-source sessions never wait for a partner.
+static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, BOOL flush) {
+    NSMutableData *a = system.pending, *b = mic.pending;
+    NSUInteger na = a.length / sizeof(float), nb = b.length / sizeof(float);
+    NSUInteger n = MAX(na,nb);
+    if (system && mic && !flush) n = MAX(MIN(na,nb), n > 1600 ? n-1600 : 0);
+    if (!n) return;
+    const float *x = a.bytes, *y = b.bytes;
+    if (na && nb) {
+        float mixed[Chunk];
+        for (NSUInteger start = 0; start < n; start += Chunk) {
+            NSUInteger size = MIN(Chunk,n-start);
+            for (NSUInteger i = 0; i < size; ++i) {
+                NSUInteger j = start+i;
+                float sum = (j < na ? x[j] : 0) + (j < nb ? y[j] : 0);
+                mixed[i] = fmaxf(-1, fminf(1, sum));
             }
-            if (output.frameLength) [decoder feed:output.floatChannelData[0] count:output.frameLength];
+            [decoder feed:mixed count:size];
         }
+    } else {
+        [decoder feed:na ? x : y count:n];
+    }
+    [a replaceBytesInRange:NSMakeRange(0,MIN(n,na)*sizeof(float)) withBytes:NULL length:0];
+    [b replaceBytesInRange:NSMakeRange(0,MIN(n,nb)*sizeof(float)) withBytes:NULL length:0];
+}
+
+@interface Sound : NSObject {
+    AudioObjectID tap, aggregate;
+    AudioDeviceIOProcID proc;
+    AudioFeed *system, *mic;
+    AVAudioEngine *engine;
+    id inputObserver;
+    dispatch_queue_t worker;
+    dispatch_source_t wake;
+    Recognizer *decoder;
+    BOOL running, connected, micTap;
+}
+- (void)end:(NSString *)error;
+@end
+static Sound *active;
+
+@implementation Sound
+- (void)drain:(BOOL)flush {
+    @autoreleasepool {
+        NSError *error = [system drain] ?: [mic drain];
+        if (error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [self end:error.localizedDescription]; });
+            return;
+        }
+        deliver(system,mic,decoder,flush);
     }
 }
 
-- (OSStatus)connect {
+- (OSStatus)connectSystem {
     CATapDescription *desc = [[CATapDescription alloc] initMonoGlobalTapButExcludeProcesses:@[]];
     desc.name = @"Glance captions";
     desc.privateTap = YES;
@@ -85,12 +145,8 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (result) return result;
     if (format.mFormatID != kAudioFormatLinearPCM || !(format.mFormatFlags & kAudioFormatFlagIsFloat) ||
         format.mBitsPerChannel != 32 || format.mChannelsPerFrame != 1 || format.mSampleRate <= 0) return kAudioFormatUnsupportedDataFormatError;
-    AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:format.mSampleRate channels:1];
-    AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
-    input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
-    output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:speech frameCapacity:ceil(Chunk*16000/format.mSampleRate)+128];
-    converter = [[AVAudioConverter alloc] initFromFormat:native toFormat:speech];
-    if (!input || !output || !converter) return kAudioFormatUnsupportedDataFormatError;
+    system = [[AudioFeed alloc] initWithRate:format.mSampleRate];
+    if (!system) return kAudioFormatUnsupportedDataFormatError;
     NSDictionary *config = @{
         @kAudioAggregateDeviceNameKey:@"Glance",
         @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
@@ -100,24 +156,76 @@ static void receive(Ring *r, const AudioBufferList *list) {
     };
     result = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config,&aggregate);
     if (result) return result;
-    wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,worker);
-    __weak Sound *weakSelf = self;
-    dispatch_source_set_event_handler(wake,^{ [weakSelf drain]; });
-    dispatch_resume(wake);
-    Ring *r = &ring;
+    AudioFeed *feed = system;
     dispatch_source_t signal = wake;
     result = AudioDeviceCreateIOProcIDWithBlock(&proc,aggregate,NULL,
         ^(const AudioTimeStamp *now,const AudioBufferList *in,const AudioTimeStamp *start,AudioBufferList *out,const AudioTimeStamp *end){
-            receive(r,in);
+            receive(&feed->ring,in);
             dispatch_source_merge_data(signal,1);
         });
     if (result) return result;
     return AudioDeviceStart(aggregate,proc);
 }
 
-- (void)begin:(NSUInteger)language {
-    running = YES;
-    worker = dispatch_queue_create("glance.recognition", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+- (NSString *)connectMicrophone {
+    engine = [AVAudioEngine new];
+    AVAudioInputNode *node = engine.inputNode;
+    AVAudioFormat *format = [node outputFormatForBus:0];
+    if (!format.channelCount || format.sampleRate <= 0 || format.commonFormat != AVAudioPCMFormatFloat32 ||
+        (format.interleaved && format.channelCount > 1))
+        return @"No usable microphone. Choose an input in System Settings → Sound, then start again.";
+    mic = [[AudioFeed alloc] initWithRate:format.sampleRate];
+    if (!mic) return @"Glance couldn’t convert the microphone input to speech audio.";
+    AudioFeed *feed = mic;
+    dispatch_source_t signal = wake;
+    // Keep the native input format. For planar multi-channel devices the
+    // first channel supplies the mono speech input.
+    AVAudioNodeTapBlock capture = ^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        receive(&feed->ring,buffer.audioBufferList);
+        dispatch_source_merge_data(signal,1);
+    };
+    NSError *error = nil;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27, *)) {
+        if (![node installTapOnBus:0 bufferSize:1024 format:nil error:&error block:capture])
+            return error.localizedDescription ?: @"Couldn’t connect the microphone.";
+    } else
+#endif
+    {
+        [node installTapOnBus:0 bufferSize:1024 format:nil block:capture];
+    }
+    micTap = YES;
+    if (![engine startAndReturnError:&error]) return error.localizedDescription ?: @"Couldn’t start the microphone.";
+    __weak Sound *weakSelf = self;
+    inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
+        object:engine queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [weakSelf end:@"The audio input changed. Check your microphone and start captions again."];
+        }];
+    return nil;
+}
+
+- (void)connect:(AudioSource)source {
+    wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,worker);
+    __weak Sound *weakSelf = self;
+    dispatch_source_set_event_handler(wake, ^{ [weakSelf drain:NO]; });
+    NSString *error = nil;
+    if (source != Microphone) {
+        OSStatus result = [self connectSystem];
+        if (result) error = [NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)result];
+    }
+    if (!error && source != SystemSound) error = [self connectMicrophone];
+    if (error) {
+        dispatch_source_cancel(wake);
+        dispatch_resume(wake);
+        [self end:error];
+        return;
+    }
+    connected = YES;
+    post(AudioReady,0,nil);
+    dispatch_resume(wake);
+}
+
+- (void)load:(NSUInteger)language source:(AudioSource)source {
     dispatch_async(worker,^{
         self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
             dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
@@ -125,16 +233,41 @@ static void receive(Ring *r, const AudioBufferList *list) {
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
-            OSStatus status = [self connect];
-            if (!status) post(AudioReady,0,nil);
-            if (status) [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)status]];
+            [self connect:source];
         });
     });
+}
+
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply {
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:reply];
+}
+
+- (void)begin:(NSUInteger)language source:(AudioSource)source {
+    running = YES;
+    worker = dispatch_queue_create("glance.recognition", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+    if (source == SystemSound) {
+        [self load:language source:source];
+        return;
+    }
+    if (source != Microphone && source != BothSources) {
+        [self end:@"Choose an audio source before starting captions."];
+        return;
+    }
+    [self requestMicrophoneAccess:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self->running) return;
+            if (granted) [self load:language source:source];
+            else [self end:@"Allow Glance under System Settings → Privacy & Security → Microphone, or select System audio."];
+        });
+    }];
 }
 
 - (void)end:(NSString *)error {
     if (!running) return;
     running = NO;
+    if (inputObserver) [NSNotificationCenter.defaultCenter removeObserver:inputObserver];
+    if (micTap) [engine.inputNode removeTapOnBus:0];
+    [engine stop];
     if (proc) {
         AudioDeviceStop(aggregate,proc);
         AudioDeviceDestroyIOProcID(aggregate,proc);
@@ -143,7 +276,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (aggregate) AudioHardwareDestroyAggregateDevice(aggregate);
     if (tap) AudioHardwareDestroyProcessTap(tap);
     dispatch_async(worker,^{
-        [self drain];
+        if (self->connected) [self drain:YES];
         [self->decoder finish];
         self->decoder = nil;
         dispatch_async(dispatch_get_main_queue(),^{
@@ -154,8 +287,8 @@ static void receive(Ring *r, const AudioBufferList *list) {
 }
 @end
 
-void gc_start(uint64_t language) {
+void gc_start(uint64_t language, uint64_t source) {
     active = [Sound new];
-    [active begin:language];
+    [active begin:language source:source];
 }
 void gc_stop(void) { [active end:nil]; }
