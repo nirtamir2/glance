@@ -30,6 +30,9 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.route("https://glance.test/**", local_file)
     page.goto('https://glance.test/')
+    assert page.locator('.download').get_attribute('href') == 'https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg'
+    assert 'Notarized by Apple' in page.locator('.install').inner_text()
+    assert '33 MB' in page.locator('#start').inner_text()
     assert page.locator('audio').evaluate('a => a.paused')
     assert page.locator('#es').get_attribute('lang') == 'es'
     assert page.locator('#es').inner_text() == '¿Podemos pasar la reunión al jueves?'
@@ -39,6 +42,7 @@ with sync_playwright() as pw:
     assert stage.evaluate('e => !e.getAnimations({subtree:true}).length')
     page.locator('.download').hover()
     assert page.locator('.download').evaluate('e => getComputedStyle(e).transform') == 'none'
+    page.locator('.intro').screenshot(path='build/download.png')
     for width in [1200, 390, 320, 540, 650, 820, 840, 841, 880, 960, 980, 1440]:
         page.set_viewport_size({'width': width, 'height': 900})
         page.locator('[data-place=notch]').click()
@@ -177,6 +181,17 @@ with sync_playwright() as pw:
     assert page.locator('.incoming').count() == 0
     assert not page.locator('.meter path').first.evaluate('e => e.style.transform')
     page.locator('.play').click()
+    # Exercise the real link without fetching a release during local tests.
+    page.route('https://github.com/**', lambda route: route.fulfill(
+        headers={'Content-Disposition': 'attachment; filename=Glance.dmg'}, body=b'fixture'))
+    for width in [1200, 320]:
+        page.set_viewport_size({'width': width, 'height': 900})
+        with page.expect_download() as result:
+            page.locator('.download').click()
+        assert result.value.suggested_filename == 'Glance.dmg'
+        assert 'drag Glance to Applications' in page.get_by_role('status').filter(has_text='Glance.dmg').inner_text()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('.intro').screenshot(path=f'build/after-download-{width}.png')
     assert not errors, errors
     browser.close()
     print("Responsive layout, 4 positions, reveal, interruption, reduced motion, playback and replay passed.")

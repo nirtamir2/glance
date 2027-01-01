@@ -15,7 +15,11 @@ all: $(APP)/Contents/_CodeSignature/CodeResources
 build/libglancemt.a: .deps/ready scripts/archive.sh mac/Translate.cc
 	bash scripts/archive.sh
 
-$(BIN): build/libglancemt.a package.blood $(wildcard src/*.blood mac/*.h mac/*.m)
+.deps/sparkle/ready: scripts/sparkle.sh
+	bash scripts/sparkle.sh
+	touch $@
+
+$(BIN): .deps/sparkle/ready build/libglancemt.a package.blood $(wildcard src/*.blood mac/*.h mac/*.m)
 	@mkdir -p $(@D)
 	blood build --release -o $@
 
@@ -34,18 +38,18 @@ $(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)
 
-check: build/libglancemt.a
+check: .deps/sparkle/ready build/libglancemt.a
 	blood check
 	blood lint
 	plutil -lint mac/Info.plist
-	clang -Wall -Werror -fobjc-arc -I.deps/tinyasr/include -fsyntax-only mac/*.m
+	clang -Wall -Werror -fobjc-arc -F.deps/sparkle -I.deps/tinyasr/include -fsyntax-only mac/*.m
 
 test: check all
 	blood test
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac tests/overlay.m mac/Languages.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

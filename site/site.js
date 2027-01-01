@@ -1,3 +1,8 @@
+// Keep the direct link usable without JS and leave the browser in charge of the download.
+document.querySelector('.download').addEventListener('click', () => {
+  document.querySelector('.meta').textContent = 'Open Glance.dmg and drag Glance to Applications.'
+})
+
 const screenView = document.querySelector('#screen')
 const captions = document.querySelector('.captions')
 const buttons = document.querySelectorAll('[data-place]')

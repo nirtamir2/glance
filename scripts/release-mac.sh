@@ -38,17 +38,30 @@ notarize() {
   fi
 }
 
-make all
+make test
+account=$(plutil -extract CFBundleIdentifier raw mac/Info.plist)
+version=$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)
+test "$(.deps/sparkle/bin/generate_keys --account "$account" -p)" = "$(plutil -extract SUPublicEDKey raw mac/Updates.plist)" || {
+  echo "Missing or mismatched Sparkle signing key for $account" >&2
+  exit 1
+}
 rm -rf "$out"
 mkdir -p "$out"
 ditto --noextattr --noqtn build/Glance.app "$app"
 
-# Sign nested code first, then seal the app.
-while IFS= read -r -d '' file; do
-  if [[ "$file" != "$app/Contents/MacOS/Glance" ]] && file -b "$file" | grep -q Mach-O; then
-    sign --options runtime "$file"
-  fi
-done < <(find "$app" -type f -print0)
+# Load Sparkle only in distribution builds. This app is not sandboxed, so
+# Sparkle's optional XPC services are not needed. Sign from the inside out.
+/usr/libexec/PlistBuddy -c "Merge mac/Updates.plist" "$app/Contents/Info.plist"
+framework=$app/Contents/Frameworks/Sparkle.framework
+mkdir -p "$app/Contents/Frameworks"
+ditto --noextattr --noqtn .deps/sparkle/Sparkle.framework "$framework"
+cp .deps/sparkle/LICENSE "$app/Contents/Resources/Licenses/Sparkle.txt"
+for name in Headers PrivateHeaders Modules XPCServices; do
+  rm -rf "$framework/$name" "$framework/Versions/Current/$name"
+done
+sign --options runtime "$framework/Versions/Current/Autoupdate"
+sign --options runtime "$framework/Versions/Current/Updater.app"
+sign --options runtime "$framework"
 sign --options runtime --entitlements mac/Glance.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
@@ -56,13 +69,21 @@ codesign --verify --deep --strict --verbose=2 "$app"
 ditto -c -k --keepParent "$app" "$work/Glance.zip"
 notarize "$work/Glance.zip"
 xcrun stapler staple "$app"
+xcrun stapler validate "$app"
 spctl -a -vv "$app"
+syspolicy_check distribution "$app"
 ditto -c -k --keepParent --noextattr --noqtn "$app" "$out/Glance.zip"
 
-mkdir "$work/dmg"
-ditto "$app" "$work/dmg/Glance.app"
-ln -s /Applications "$work/dmg/Applications"
-hdiutil create -quiet -volname Glance -srcfolder "$work/dmg" -fs HFS+ -format UDZO "$dmg"
+# Ship the feed in the same GitHub release as its archive. Only the feed
+# uses /latest. Each signed enclosure refers to an immutable versioned URL.
+mkdir "$work/feed"
+cp "$out/Glance.zip" "$work/feed/"
+.deps/sparkle/bin/generate_appcast --account "$account" \
+  --download-url-prefix "https://github.com/nirtamir2/glance/releases/download/v$version/" "$work/feed"
+cp "$work/feed/appcast.xml" "$out/"
+bash scripts/check-update.sh
+
+bash scripts/dmg.sh
 sign "$dmg"
 notarize "$dmg"
 xcrun stapler staple "$dmg"

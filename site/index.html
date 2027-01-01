@@ -22,8 +22,8 @@
 <h1>Follow every <em>conversation.</em></h1>
 <p>Live captions and translation for your Mac. <br>Private, offline, and free.</p>
 <div class="actions"><a class="download" href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Download for Mac</a><button class="try" data-play aria-controls="demo"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2L14 8 4 14Z"/></svg><span>Play demo</span><small>9s</small></button></div>
-<div class="meta">Apple silicon <span>·</span> macOS 15+ <span>·</span> 8.5 MB</div>
-<div class="install">Early release <span>·</span> <a href="#start">Installation guide</a></div>
+<div class="meta" role="status">Apple silicon <span>·</span> macOS 15+</div>
+<div class="install">Signed by Nir <span>·</span> Notarized by Apple <span>·</span> <a href="#start">Setup</a></div>
 </section>
 <section id="preview" class="preview" aria-label="Spanish to English caption demo">
 <div class="stage opening">
@@ -76,9 +76,9 @@
   <div class="steps">
     <h2>Ready for <em>your next call.</em></h2>
     <ol>
-      <li><h3>Open Glance</h3><p>Open Glance.dmg and drag Glance to Applications. Launch it, then find it in the menu bar.</p>
+      <li><h3>Open Glance</h3><p>Open Glance.dmg, drag Glance to Applications and open it there. Look for the captions icon in your menu bar.</p>
       <p class="brew">Or use Homebrew: <code>brew install --cask nirtamir2/tap/glance</code></p></li>
-      <li><h3>Pick a spot</h3><p>Choose the spoken language and a translation, then preview your captions at the notch, top or bottom. In Floating mode, drag them anywhere.</p></li>
+      <li><h3>Choose a language</h3><p>Download a speech pack once (33 MB for English). Translation is optional. You can start captions while it downloads.</p></li>
       <li><h3>Start and stop <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>G</kbd></span></h3><p>Allow system audio access when prompted. Your microphone stays off. Copy or save your transcript before the next call.</p></li>
       <li><h3>Look Back <span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd></span></h3><p>Hold to read the last three captions. Release to catch up. Glance keeps listening while you look back.</p></li>
     </ol>
@@ -94,6 +94,7 @@
 <details><summary>What languages can I use?</summary><p>Glance offers <a href="https://github.com/nirtamir2/glance#language-packs">94 speech choices</a>, including dialects and scripts. Choose Spanish and turn on English translation to try the pair shown here. Glance downloads the packs once, then works offline.</p></details>
 <details><summary>Does it work with headphones?</summary><p>Yes. Glance reads your Mac’s audio output, including calls, podcasts and other sounds from apps. Protected content and some audio routes may be unavailable.</p></details>
 <details><summary>What gets saved?</summary><p>Glance keeps the current transcript in memory until you clear it, successfully start a new session or quit. Audio is never recorded to disk. Copy and Save are always your choice.</p></details>
+<details><summary>How do I update Glance?</summary><p>Starting with version 0.9, Glance checks for updates automatically. Click the circular arrows in the menu bar panel to check now or install updates on quit. For earlier versions, download Glance again and replace the app in Applications.</p></details>
 <details><summary>What powers Glance?</summary><p>Glance is <a href="https://github.com/nirtamir2/glance">open source</a>. Blood coordinates captions and translation. TinyASR and TinyLID recognize speech. CTranslate2 runs the OPUS-MT translation model. The app downloads only the languages you choose.</p></details></div></section>
 </main>
 <footer><span><img alt="" src="/glance.svg" width="26" height="26"> Made by <a href="https://github.com/nirtamir2">Nir Tamir</a></span><a href="https://github.com/nirtamir2/glance/issues">Report an issue ↗</a></footer>

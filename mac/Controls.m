@@ -249,6 +249,9 @@ static NSPopover *popover;
     [self.view addSubview:icon];
     [self text:@"Glance" frame:NSMakeRect(52,339,118,20) size:15 color:0xf7f7fa];
     MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,333,85,30) action:SuggestReply];
+    prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
+        return !self.languages.enabled || self.download != nil;
+    }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
     MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,332,32,32) action:Quit];
@@ -388,6 +391,8 @@ static NSPopover *popover;
         _start.symbol = ready ? @"play.fill" : _download ? @"xmark.circle" : @"arrow.down.circle";
         _start.shortcut = ready ? _idleShortcut : @"";
     }
+    if ([popover.contentViewController isKindOfClass:AudioSetup.class])
+        [(AudioSetup *)popover.contentViewController refresh:_download error:_downloadError];
     _start.toolTip = _downloadError;
     BOOL pivot = choice.enabled && (translationRoute(choice.source,choice.target).count == 2 ||
         ([choice.source isEqual:@"auto"] && translationRoute(@"he",choice.target).count == 2));
@@ -457,8 +462,23 @@ static NSPopover *popover;
     popover.contentSize = page.menuSize;
 }
 
-- (void)setupLanguages {
+- (void)setupAudio {
+    AudioSetup *page = AudioSetup.new;
+    page.finish = ^(BOOL start) {
+        if (start && !speechReady()) {
+            [self transfer:nil];
+            return;
+        }
+        [self showPage:self];
+        if (start) [self act:self.start];
+    };
+    [self showPage:page];
+    [self refreshDownload];
+}
+
+- (void)setupLanguages:(BOOL)firstLaunch {
     LanguageSetup *page = LanguageSetup.new;
+    page.firstLaunch = firstLaunch;
     page.finish = ^(LanguageChoice *draft) {
         [self showPage:self];
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"Seen"];
@@ -468,6 +488,7 @@ static NSPopover *popover;
             choice.target = draft.target;
             choice.enabled = draft.enabled;
             [self applySelection];
+            if (firstLaunch) [self setupAudio];
         }
     };
     [self showPage:page];
@@ -478,7 +499,7 @@ static NSPopover *popover;
     page.finish = ^(BOOL setup) {
         [self showChoice];
         [self refreshDownload];
-        if (setup) [self setupLanguages];
+        if (setup) [self setupLanguages:NO];
         else [self showPage:self];
     };
     [self showPage:page];
@@ -539,7 +560,7 @@ BOOL speechReady(void) {
 
 void showLanguageSetup(NSButton *anchor) {
     if (!controls.languages.enabled || controls.download) return;
-    [controls setupLanguages];
+    [controls setupLanguages:YES];
     if (!popover.shown) showControls(anchor);
 }
 

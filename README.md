@@ -3,7 +3,7 @@
 
 <p align="center">Live multilingual captions for the audio playing on your Mac.<br>Choose a spoken language and an optional translation. Both run on device.</p>
 
-<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg">Download for Mac</a> · <a href="https://glance.nirtamir.com/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
 ![Glance web demo showing Spanish captions and an English translation below a MacBook notch](site/social.png)
 
@@ -19,6 +19,10 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 6. Press **⌥⌘G** again to stop. Copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
 
 If you see no captions, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+
+### Updates
+
+Starting with 0.9, downloaded copies check GitHub for signed updates automatically. Open the circular arrows in the Glance panel to check now, change automatic checks or enable **Install Updates on Quit**. Save any transcript you need before quitting. If you have an older version, replace it once using the DMG. Local source builds do not check for updates.
 
 ### Language packs
 
@@ -73,7 +77,7 @@ make test
 make run
 ```
 
-The first build downloads pinned engine sources and model snapshots, checks model hashes and builds the native libraries. Subsequent builds reuse `.deps`. Run `make zip` to produce a locally signed archive. Maintainers can run `scripts/release-mac.sh` with `SIGN_IDENTITY` and `NOTARY_PROFILE` set to produce a notarized DMG and zip. `make clean` removes build products. The smoke tests download their language packs into `build/test-models` and use the web demo and synthetic speech from macOS voices. The bilingual test runs if Carmit is installed.
+The first build downloads pinned engine sources and model snapshots, checks model hashes and builds the native libraries. Subsequent builds reuse `.deps`. Run `make zip` to produce a locally signed archive. See [Mac releases](#mac-releases) for distribution builds. `make clean` removes build products. The smoke tests download their language packs into `build/test-models` and use the web demo and synthetic speech from macOS voices. The bilingual test runs if Carmit is installed.
 
 ## How it works
 
@@ -82,6 +86,12 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
 Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+
+## Mac releases
+
+Run `make test-overlay test-site` and `bash scripts/release-mac.sh` from a clean revision with Xcode and uv installed. Set `SIGN_IDENTITY` to the Developer ID Application identity and `NOTARY_PROFILE` to the notarytool profile. The Sparkle signing key for `com.nirtamir.glance.captions` lives in the maintainer’s login Keychain. The script checks its public key before signing. Keep that key backed up privately.
+
+Increment both version strings for each release. Attach `Glance.dmg`, `Glance.zip`, their SHA-256 files and `appcast.xml` from `build/release` together to the matching GitHub release (tag `v<version>`). Publish it as latest only after verifying all five files. Keep the signed feed unchanged and retain the versioned ZIP for existing clients. Update the Homebrew cask with the DMG checksum.
 
 ## License
 

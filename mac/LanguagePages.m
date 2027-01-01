@@ -15,8 +15,8 @@
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
     icon.frame = NSMakeRect(14,326,50,50);
     [self.view addSubview:icon];
-    [self text:@"Set up captions" frame:NSMakeRect(70,350,258,23) size:18 color:0xf3f3f6];
-    [self text:@"Works offline after the first download." frame:NSMakeRect(70,330,270,17) size:12 color:0xadadba];
+    [self text:_firstLaunch ? @"Choose a language" : @"Set up captions" frame:NSMakeRect(70,350,258,23) size:18 color:0xf3f3f6];
+    [self text:_firstLaunch ? @"1 of 2  ·  Works offline after download" : @"Works offline after the first download." frame:NSMakeRect(70,330,270,17) size:12 color:0xadadba];
     [self divider:311];
 
     [self text:@"Spoken language" frame:NSMakeRect(17,275,180,19) size:13 color:0xf3f3f6];
@@ -78,6 +78,61 @@
 }
 - (void)confirm:(id)sender { self.finish(_draft); }
 - (void)skip:(id)sender { self.finish(nil); }
+@end
+
+// Keep the second step visible while speech downloads. Translation can
+// continue after the user explicitly starts listening.
+@interface AudioSetup ()
+@property NSTextField *progress;
+@property MenuAction *primary;
+@end
+
+@implementation AudioSetup
+- (void)loadView {
+    [self makeView:390];
+    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    icon.frame = NSMakeRect(14,326,50,50);
+    [self.view addSubview:icon];
+    [self text:@"Caption Mac audio" frame:NSMakeRect(70,350,258,23) size:18 color:0xf3f3f6];
+    [self text:@"2 of 2  ·  Audio stays on your Mac" frame:NSMakeRect(70,330,270,17) size:12 color:0xadadba];
+    [self divider:311];
+    NSArray *steps = @[
+        @[@"speaker.wave.2", @"Play something", @"Try a video, podcast or call on your Mac."],
+        @[@"lock.shield", @"Allow system audio", @"Start captions, then click Allow if asked."],
+        @[@"captions.bubble", @"Find Glance in the menu bar", @"Use the captions icon to stop or start again."]
+    ];
+    CGFloat y = 274;
+    for (NSArray *step in steps) {
+        NSImageView *symbol = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:step[0] accessibilityDescription:nil]];
+        symbol.frame = NSMakeRect(19,y-9,24,24);
+        symbol.contentTintColor = [NSColor colorWithSRGBRed:.77 green:.75 blue:1 alpha:1];
+        [self.view addSubview:symbol];
+        [self text:step[1] frame:NSMakeRect(56,y,286,19) size:14 color:0xf3f3f6];
+        [self text:step[2] frame:NSMakeRect(56,y-20,286,18) size:12 color:0xbcbcc8];
+        y -= 58;
+    }
+    [self divider:117];
+    _progress = [self text:@"" frame:NSMakeRect(18,88,318,18) size:12 color:0xc4bfff];
+    _progress.lineBreakMode = NSLineBreakByTruncatingTail;
+    _primary = [self button:@"" symbol:@"" frame:NSMakeRect(18,39,318,42) action:Toggle];
+    _primary.action = @selector(start:);
+    MenuAction *later = [self button:@"Go to settings" symbol:@"slider.horizontal.3" frame:NSMakeRect(94,4,166,30) action:Language];
+    later.action = @selector(later:);
+}
+- (void)refresh:(LanguageDownload *)download error:(NSString *)error {
+    BOOL ready = speechReady();
+    _primary.title = ready ? @"Start captions" : download ? @"Cancel download" : @"Retry download";
+    _primary.symbol = ready ? @"play.fill" : download ? @"xmark.circle" : @"arrow.clockwise";
+    _primary.needsDisplay = YES;
+    _progress.stringValue = ready && download ? @"Captions ready · Downloading translation…" :
+        download ? download.status ?: @"Downloading…" :
+        error ? (ready ? @"Captions ready · Translation failed" : @"Download failed · Check your connection") :
+        ready ? [speechName(LanguageChoice.current.source) stringByAppendingString:@" captions ready"] : @"Download paused";
+    _progress.toolTip = _primary.toolTip = error;
+    [_primary setAccessibilityHelp:_progress.stringValue];
+}
+- (void)start:(id)sender { self.finish(YES); }
+- (void)later:(id)sender { self.finish(NO); }
 @end
 
 @interface PackList : NSView
