@@ -1,3 +1,4 @@
+#import "LanguageDecision.h"
 #import "ReplyModel.m"
 #import "ReplyCatalog.m"
 #import "CopilotSettings.m"
@@ -11,6 +12,7 @@
 #import "Phrases.m"
 #import "Host.m"
 #import "Controls.m"
+#import "Vocabulary.m"
 #import "LanguagePages.m"
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
@@ -278,6 +280,12 @@ int main() {
             NSCAssert(speechPack(source).length,@"Every source maps to a pack");
             if (![source isEqual:@"en"]) NSCAssert(translationRoute(source,@"en").count == 1,@"Every source can translate to English");
         }
+        NSCAssert(captionLanguage(1,0,.55f,NO,NO) == -1,@"Wait before switching an uncertain Hebrew turn");
+        NSCAssert(captionLanguage(1,0,.56f,YES,YES) == 1,@"Keep the previous language on weak evidence");
+        NSCAssert(captionLanguage(-1,1,.52f,YES,NO) == 1,@"Do not lose a short first phrase");
+        NSCAssert(captionLanguage(0,1,.91f,NO,NO) == 1 && captionLanguage(1,0,.84f,YES,NO) == 0,@"Switch in either direction");
+        NSCAssert(captionLanguage(1,0,.63f,YES,YES) == 0 && captionLanguage(1,0,.63f,YES,NO) == 1,@"Two matching votes can confirm a switch");
+        testSpeechVocabulary(@"build/vocabulary.png");
         prepareControls();
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;

@@ -27,12 +27,14 @@ if say -v '?' | grep '^Carmit ' >/dev/null; then
 import wave
 with wave.open("build/both.wav","wb") as out:
     out.setparams((1,2,16000,0,"NONE","not compressed"))
-    for name in ("en","he"):
+    for name in ("en","he","en"):
         with wave.open("build/"+name+".wav","rb") as source:
             out.writeframes(source.readframes(source.getnframes()))
         out.writeframes(bytes(32000))
 PY
   "$app" --smoke build/both.wav auto he | tee build/auto.txt
-  grep -q '^en' build/auto.txt
-  grep -q '^he' build/auto.txt
+  awk -F '\t' '$1=="en" && !stage { stage=1 }
+               $1=="he" && stage==1 { stage=2 }
+               $1=="en" && stage==2 { stage=3 }
+               END { exit stage!=3 }' build/auto.txt
 fi

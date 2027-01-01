@@ -24,9 +24,15 @@ If you see no captions, check System Settings → Privacy & Security → Screen 
 
 Starting with 0.9, downloaded copies check GitHub for signed updates automatically. Open the circular arrows in the Glance panel to check now, change automatic checks or enable **Install Updates on Quit**. Save any transcript you need before quitting. If you have an older version, replace it once using the DMG. Local source builds do not check for updates.
 
+### Speech vocabulary
+
+Open **Vocabulary** beside **Manage downloads** in the menu bar. Add up to 32 names or terms, one per line (64 characters each), and choose **Save**. Clear the list and save to remove it. Spelling hints take effect on the next caption session. They can influence similar words and do not guarantee exact spelling.
+
+Reblood and Glance share this plain-text list at `~/Library/Application Support/Speech Vocabulary/terms.txt` on this Mac. Pairly can read it when you opt in. The list is never populated from audio or screen history.
+
 ### Language packs
 
-The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
+The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. When the language is uncertain, Glance listens for up to half a second longer before switching. A close call keeps the previous language. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
 
 In the menu bar, choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
 

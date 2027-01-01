@@ -1,3 +1,5 @@
+#import "LanguageDecision.h"
+#import "Vocabulary.h"
 #import "Glance.h"
 #import "Languages.h"
 #import "CaptionWords.h"
@@ -103,7 +105,9 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     tinyasr_session *stream;
     TinylidModel *identifier;
     NSUInteger source, quiet;
-    BOOL automatic;
+    BOOL automatic, checkingAgain;
+    NSInteger previousLanguage, firstGuess;
+    NSString *terms;
     double committedThrough;
     NSMutableData *pending;
     void (^emit)(BOOL, NSUInteger, NSString *);
@@ -113,8 +117,10 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     self = [super init];
     if (!self) return nil;
     emit = [output copy];
+    terms = speechVocabulary();
     char error[512] = {};
     NSString *vadPath = resource(@"silero_vad.onnx");
+    previousLanguage = -1;
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
     for (int i=0; i<(automatic ? 2 : 1); i++) {
@@ -141,6 +147,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
     stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
+    if (stream && terms.length) tinyasr_session_set_context(stream,NULL,NULL,terms.UTF8String,0);
     return stream != NULL;
 }
 
@@ -165,13 +172,27 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 
 // In bilingual mode keep the beginning of a turn until we have enough speech
 // to identify it, then replay the entire prefix into the selected recognizer.
-- (void)route {
+- (void)routeEnding:(BOOL)ending {
     NSUInteger n = pending.length/sizeof(float);
     if (!n) return;
     char code[32] = {};
-    int found = tinylid_detect(identifier, pending.bytes, n, "en,he", code, sizeof(code), NULL);
-    if (found == 1 && [self begin:!strcmp(code,"he")])
-        [self events:tinyasr_session_push(stream,pending.bytes,n)];
+    float probability = 0;
+    int found = tinylid_detect(identifier, pending.bytes, n, "en,he", code, sizeof(code), &probability);
+    if (found == 1) {
+        NSInteger guess = !strcmp(code,"he");
+        NSInteger language = captionLanguage(previousLanguage, guess, probability, ending || checkingAgain,
+                                             checkingAgain && firstGuess == guess);
+        if (language < 0) {
+            firstGuess = guess;
+            checkingAgain = YES;
+            return;
+        }
+        if ([self begin:language]) {
+            previousLanguage = language;
+            [self events:tinyasr_session_push(stream,pending.bytes,n)];
+        }
+    }
+    checkingAgain = NO;
     pending.length = 0;
 }
 
@@ -188,7 +209,9 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         if (stream) [self events:tinyasr_session_push(stream,pcm,block)];
         else {
             [pending appendBytes:pcm length:block*sizeof(float)];
-            if (pending.length >= 16000*sizeof(float) || quiet >= 8000) [self route];
+            NSUInteger samples = checkingAgain ? 24000 : 16000;
+            if (pending.length >= samples*sizeof(float) || quiet >= 8000)
+                [self routeEnding:quiet >= 8000];
         }
         if (quiet >= 8000) { [self flush]; quiet = 0; }
         pcm += block;
@@ -197,7 +220,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 }
 
 - (void)finish {
-    if (pending.length) [self route];
+    if (pending.length) [self routeEnding:YES];
     [self flush];
 }
 - (void)dealloc {

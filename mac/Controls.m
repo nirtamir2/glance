@@ -1,3 +1,4 @@
+#import "Vocabulary.h"
 #import "Glance.h"
 #import "Copilot.h"
 #import "MenuPage.h"
@@ -173,7 +174,7 @@ static NSPopover *popover;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
 @property NSArray *downloading;
-@property MenuAction *manage, *transfer;
+@property MenuAction *manage, *transfer, *vocabulary;
 @property NSMutableArray<LayoutChoice *> *placements;
 @property NSTimer *clearTimer, *feedbackTimer;
 @end
@@ -294,6 +295,9 @@ static NSPopover *popover;
     _manage.action = @selector(manageDownloads:);
     _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(183,137,159,30) action:Language];
     _transfer.action = @selector(transfer:);
+    _vocabulary = [self button:@"Vocabulary" symbol:@"text.book.closed" frame:NSMakeRect(219,137,123,30) action:Language];
+    _vocabulary.action = @selector(openVocabulary:);
+    _vocabulary.toolTip = @"Edit terms for the next caption session";
 
     [self divider:132];
     [self text:@"Placement" frame:NSMakeRect(16,96,140,18) size:13 color:0xe8e8ef];
@@ -378,6 +382,7 @@ static NSPopover *popover;
         _download ? @"Wait for the download or cancel it first." : @"Stop captions to manage downloads.";
     // Once speech is available, the primary action always controls listening.
     _transfer.hidden = !ready || (!_download && !missingTranslation);
+    _vocabulary.hidden = !_transfer.hidden;
     if (!_transfer.hidden) {
         _transfer.title = _download ? @"Cancel download" : _downloadError ? @"Retry translation" :
             [@"Download · " stringByAppendingString:packSize(downloadBytes(choice.translationPacks))];
@@ -515,6 +520,11 @@ static NSPopover *popover;
 - (void)viewDidDisappear {
     [super viewDidDisappear];
     [self cancelClear];
+}
+- (void)openVocabulary:(id)sender {
+    [popover close];
+    [NSApp activate];
+    editSpeechVocabulary();
 }
 - (void)openCopilot:(id)sender {
     [popover close];
