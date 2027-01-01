@@ -113,7 +113,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     SpeechCorrection correct;
     double committedThrough;
     NSMutableData *pending, *probe;
-    NSUInteger probeStart, received, decodedThrough;
+    NSUInteger probeStart, received, decodedThrough, quietThrough;
     NSString *mismatch;
     BOOL triedIdentifier, hasOpenWords;
     void (^emit)(BOOL, NSUInteger, NSString *);
@@ -165,7 +165,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
     hasOpenWords = NO;
-    received = decodedThrough = 0;
+    received = decodedThrough = quietThrough = 0;
     stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
     if (stream && terms.length) tinyasr_session_set_context(stream,NULL,NULL,terms.UTF8String,0);
     return stream != NULL;
@@ -211,7 +211,11 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 - (NSString *)foreignSpeech:(const float *)pcm count:(NSUInteger)n {
     NSUInteger i = 0;
     while (i < n && fabsf(pcm[i]) < .005f) i++;
-    if (i == n || ![self loadIdentifier]) return nil;
+    if (i == n) {
+        quietThrough = received;
+        return nil;
+    }
+    if (![self loadIdentifier]) return nil;
     char code[32] = {};
     float confidence = 0;
     if (tinylid_detect(identifier,pcm,n,automatic ? "en,he" : NULL,code,sizeof(code),&confidence) != 1 ||
@@ -246,8 +250,10 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
                 previousLanguage = [other isEqual:@"he"];
                 [self replayProbeIn:previousLanguage];
             }
-        } else if (received >= decodedThrough + StallLimit) {
-            // Also bound inconclusive identification or a missing detector.
+        } else if (received >= decodedThrough + StallLimit &&
+                   (received == quietThrough || received >= quietThrough + StallLimit)) {
+            // Trim a long idle stream during silence. When sound returns,
+            // give it a full stall interval before forcing a final pass.
             [self closeStream];
             [self begin:source];
         } else if (other) {
