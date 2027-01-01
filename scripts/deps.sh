@@ -19,6 +19,10 @@ checkout() {
 checkout tinyasr dkaraush/tinyasr c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 checkout ct2 OpenNMT/CTranslate2 9682411cc1fe1251617838ea02e70fa91112159b
 checkout sp google/sentencepiece 31646a467d2051eb904e0b45de3a73e91fe1c1e3
+if [[ ${1:-} == --sources-only ]]; then
+  bash scripts/native.sh --sources-only
+  exit 0
+fi
 (cd .deps/tinyasr && cargo build --offline --release --features c-api)
 bash scripts/native.sh
 python3 scripts/models.py

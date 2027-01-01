@@ -1,0 +1,26 @@
+Package {
+    name: "glance"
+    entry: "glance.event"
+    src: "src"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_android_*", "JNI_OnLoad", "gc_mobile_*"]
+        common: Link {
+            c_sources: [
+                "android/host/native_activity.c",
+                "android/host/vulkan_android.c",
+                "android/host/vulkan_text_android.c",
+                "android/host/text_android.c",
+                "android/host/text_atlas_android.c"
+            ]
+            include_dirs: ["android"]
+            c_flags: ["-std=c2x", "-DBLOOD_ANDROID_VIEW"]
+            lib_dirs: ["lib"]
+            libs: ["voice", "android", "log", "m", "dl"]
+        }
+    }
+}

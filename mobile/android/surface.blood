@@ -1,0 +1,43 @@
+namespace glance
+
+priv extern service Bridge {
+    fn register(vm: u64) -> i32 = "blood_android_register_view"
+}
+
+@export("JNI_OnLoad") pub fn load(vm: u64, _reserved: u64) -> i32 needs { Bridge } {
+    Bridge.register(vm)
+}
+
+priv fn route(mut p: Phone, ev: ui.engine.HostEvent, reduced: bool) {
+    if ev.kind == ui.android.EV_ACCESS {
+        p.reader = p.surface.reader_enabled(ev)
+        p.tree.clear()
+        return
+    }
+    if ev.kind == ui.android.EV_ACCESS_ACTION {
+        let _ = p.surface.scroll_page(ev)
+        return
+    }
+    p.surface.inner.window.prefer(if reduced { .Reduced } else { .Full })
+    ui.android.route_with(mut p.surface.inner.window, mut p.model, ev, draw, on)
+}
+
+priv fn present(mut p: Phone, handle: u64, kind: u32, changed: bool) -> u32 needs { ui.WindowHost } {
+    if changed { p.surface.inner.window.invalidate() }
+    if kind == ui.engine.EV_TICK {
+        p.surface.frame_with(p.model, handle, draw)
+        if p.reader {
+            let actions: Vec<ui.android.ReaderAction> = []
+            p.tree = p.surface.project_reader(actions.view_of())
+        }
+    }
+    p.surface.requests(0u32, false)
+}
+
+@export("blood_android_reader") pub fn reader(handle: u64, mut out: [u8]) -> u64 {
+    let p = std.hot.try_box_take<Phone>(handle) ?? return 0
+    let n = p.tree.len()
+    if n <= out.len() { let _ = std.slice.copy_from(mut out, p.tree.view_of()) }
+    std.hot.box_put(handle, move p)
+    n
+}

@@ -1,0 +1,108 @@
+namespace glance
+
+// Only this thread owns the scene and caption state. Native workers queue
+// audio results and consume translation requests without calling back into UI.
+priv extern service Voice {
+    fn start(mode: u64, sample: bool) = "gc_mobile_start"
+    fn stop() = "gc_mobile_stop"
+    fn drained() = "gc_mobile_drained"
+    fn pop() -> u64 = "gc_mobile_pop"
+    fn read(mut data: [u8]) -> u64 = "gc_mobile_read"
+    fn translate(id: u64, text: [u8], final_line: bool) = "gc_mobile_translate"
+}
+
+priv struct Phone {
+    model: Model = Model {}
+    surface: ui.ios.Surface<Msg>
+    wake: u64 = 0
+    reader: bool = false
+    tree: Vec<u8> = []
+}
+
+priv fn update(mut phone: Phone, now: u64) -> bool needs { Voice } {
+    let changed = false
+    let action = phone.model.action
+    let demo = phone.model.sample
+    if action != 0 {
+        phone.model.action = 0
+        if action == 3 { Voice.stop() } else { Voice.start(phone.model.mode, demo) }
+        changed = true
+    }
+    while active(phone.model) {
+        let event = Voice.pop()
+        if event == 0 { break }
+        changed = true
+        // Low four bits select the event in voice.cc. Translation replies
+        // carry the session's original request ID in the high bits.
+        let kind = event % 16
+        if kind == 1 {
+            ready(mut phone.model.s)
+            phone.model.seconds = 0
+            phone.model.since = now
+        } else if kind == 7 {
+            Voice.drained()
+        } else if kind == 5 {
+            phone.model.s.stopping = false
+            phone.model.s.listening = false
+            phone.model.s.starting = false
+            if !phone.model.s.lines.is_empty() { phone.model.s.cursor = phone.model.s.lines.len() - 1 }
+        } else {
+            let bytes = Vec.filled<u8>(32768, 0)
+            let n = Voice.read(mut bytes)
+            let text = std.text.from_utf8_lossy(bytes[0..n])
+            if kind == 2 || kind == 3 {
+                let lang = if phone.model.mode == 2 { 1u64 } else { 0u64 }
+                let jobs = ingest(mut phone.model.s, text, lang, kind == 3, false, now)
+                for job in jobs { Voice.translate(job.id, job.text, job.complete) }
+            } else if kind == 4 {
+                let _ = translated(mut phone.model.s, event / 16, text)
+            } else if kind == 6 {
+                phone.model.error = text.clone()
+            }
+        }
+    }
+    if phone.model.s.listening && now >= phone.model.since {
+        let seconds = (now - phone.model.since) / 1000
+        if seconds != phone.model.seconds { changed = true }
+        phone.model.seconds = seconds
+    }
+    if changed || (phone.wake != 0 && now >= phone.wake) {
+        phone.model.now = now
+        let wait = pace(mut phone.model.s, now)
+        phone.wake = if wait > 0 { now + wait } else { 0 }
+        return true
+    }
+    false
+}
+
+@export("blood_ios_open") pub fn open(_snapshot: [u8]) -> u64 {
+    std.hot.box_new(Phone { surface: ui.ios.Surface.new<Msg>(128, .Dark) })
+}
+
+@export("blood_ios_close") pub fn close(handle: u64) -> bool {
+    if std.hot.try_box_into_inner<Phone>(handle) is .Some(phone) {
+        // No further UI frames can acknowledge the last decoder event.
+        if active(phone.model) {
+            provide { Voice } {
+                Voice.stop()
+                Voice.drained()
+            }
+        }
+        return true
+    }
+    false
+}
+
+// Never persist an audio session or a transcript.
+@export("blood_ios_snapshot") pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
+
+@export("blood_ios_event") pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, ns: u64, reduced: bool, _text: [u8]) -> u32 {
+    let p = std.hot.try_box_take<Phone>(handle) ?? return 0
+    let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: ns }
+    route(mut p, ev, reduced)
+    let changed = provide { Voice } { update(mut p, ns / 1000000) }
+    let flags = provide { ui.WindowHost } { present(mut p, handle, kind, changed) }
+    if active(p.model) || p.wake != 0 { flags = flags | 1u32 }
+    std.hot.box_put(handle, move p)
+    flags
+}

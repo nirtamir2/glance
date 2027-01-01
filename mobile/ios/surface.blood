@@ -1,0 +1,12 @@
+namespace glance
+
+priv fn route(mut p: Phone, ev: ui.engine.HostEvent, reduced: bool) {
+    p.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    ui.ios.route_with(mut p.surface.window, mut p.model, ev, draw, on)
+}
+
+priv fn present(mut p: Phone, handle: u64, _kind: u32, changed: bool) -> u32 needs { ui.WindowHost } {
+    if changed { p.surface.window.invalidate() }
+    p.surface.frame_with(p.model, handle, draw)
+    p.surface.requests(0u32, false)
+}
