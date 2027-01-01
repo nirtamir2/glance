@@ -15,7 +15,8 @@ typedef void (^ReplyCompletion)(NSString *answer, NSString *error);
 @interface ReplyRequest : NSObject
 + (void)prepare:(ReplyModel *)model;
 + (instancetype)requestForModel:(ReplyModel *)model;
-- (void)start:(NSString *)context language:(NSString *)language
+// A model may pass once it has already offered something in this conversation.
+- (void)start:(NSString *)conversation language:(NSString *)language mayPass:(BOOL)mayPass
     progress:(ReplyProgress)progress completion:(ReplyCompletion)completion;
 - (void)cancel;
 @end
@@ -30,6 +31,7 @@ void copilotSettingsChanged(void);
 + (instancetype)provider:(NSString *)provider model:(NSString *)model name:(NSString *)name;
 @end
 
+BOOL replyPassed(NSString *answer);
 NSArray<NSString *> *replyProviders(void);
 BOOL validReplyID(NSString *provider, NSString *model);
 void loadReplyModels(NSString *provider, void (^done)(NSArray<ReplyChoice *> *models, NSString *note));
@@ -44,5 +46,6 @@ NSMutableDictionary *replyEnvironment(NSString *path);
 typedef NS_ENUM(NSUInteger, ReplyState) { ReplyWaiting, ReplyStreaming, ReplyReady, ReplyFailed };
 @interface ReplyLine : NSView
 - (void)clear;
-- (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state width:(CGFloat)width;
+- (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state
+          width:(CGFloat)width minimum:(CGFloat)minimum;
 @end

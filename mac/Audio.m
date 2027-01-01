@@ -86,6 +86,7 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, BOOL
     if (system && mic && !flush) n = MAX(MIN(na,nb), n > 1600 ? n-1600 : 0);
     if (!n) return;
     const float *x = a.bytes, *y = b.bytes;
+    if (system && mic) [decoder.speakers addSystem:x count:na mic:y count:nb total:n];
     if (na && nb) {
         float mixed[Chunk];
         for (NSUInteger start = 0; start < n; start += Chunk) {
@@ -230,6 +231,7 @@ static Sound *active;
         self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
             dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
         }];
+        if (source == BothSources) self->decoder.speakers = SpeakerTrack.new;
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }

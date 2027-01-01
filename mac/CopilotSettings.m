@@ -258,7 +258,7 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     BOOL on = _toggle.state;
     _status.stringValue = on ? @"On" : @"Off";
     _status.textColor = on ? NSColor.systemGreenColor : NSColor.labelColor;
-    _summary.stringValue = on ? @"Click the reply arrow in the notch or press ⌥⌘A." :
+    _summary.stringValue = on ? @"Click the arrow in the notch or press ⌥⌘A to start and stop." :
         @"Turn on to choose a model and get a reply arrow in the notch.";
     _setup.hidden = !on;
     // With nothing to save, a Save button could pass for turning replies on.
@@ -501,8 +501,8 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     _note.maximumNumberOfLines = 1;
     _note.lineBreakMode = NSLineBreakByTruncatingMiddle;
     _privacy.stringValue = [provider isEqual:@"Ollama"] ?
-        @"Only when you ask, Glance sends up to five captions and your instructions to Ollama on this Mac. Instructions clear on quit. No audio is sent." :
-        [NSString stringWithFormat:@"When you ask, %@ receives up to five captions and your instructions using your CLI sign-in. Text may be retained. Instructions clear on quit. No audio is sent.",provider];
+        @"From start to stop, Glance sends the conversation’s captions and your instructions to Ollama on this Mac. Instructions clear on quit. No audio is sent." :
+        [NSString stringWithFormat:@"From start to stop, %@ receives the conversation’s captions and your instructions using your CLI sign-in. Text may be retained. Instructions clear on quit. No audio is sent.",provider];
 }
 - (void)controlTextDidChange:(NSNotification *)notification { [self reloadList:YES]; }
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {

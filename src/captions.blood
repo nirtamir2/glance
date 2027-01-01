@@ -18,6 +18,8 @@ priv struct Line {
     stable: bool = false
     reveal_at: u64 = 0
     read_until: u64 = 0
+    // 1 is the other side, 2 is you. Known only while both inputs are on.
+    speaker: u64 = 0
 }
 
 priv struct Request {
@@ -46,6 +48,20 @@ priv struct Session {
     target: u64 = 1
     audio: u64 = 0
     visible: bool = false
+    // Live replies follow the conversation from reply_from until stopped.
+    replying: bool = false
+    reply_from: u64 = 0
+}
+
+priv fn speaker_of(phrase: str) -> u64 {
+    if phrase.starts_with("1\t") { return 1 }
+    if phrase.starts_with("2\t") { return 2 }
+    0
+}
+
+priv fn words_of(phrase: str) -> str {
+    if speaker_of(phrase) == 0 { return phrase.clone() }
+    phrase.split("\t")[1].clone()
 }
 
 priv fn still_matches(text: str, prefix: str) -> bool {
@@ -101,7 +117,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     let end = start + parts.len()
     let first_change = end
     for i in start..end {
-        let part = parts[i - start]
+        let part = words_of(parts[i - start])
         if i == s.lines.len() { s.lines.push(Line { seen: now, source: language }) }
         let complete = final_line || i + 1 < end
         if s.lines[i].source != language { s.lines[i] = Line { seen: now, source: language } }
@@ -124,6 +140,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         let changing = confirmed != part && part.contains(" ")
         s.lines[i].reveal_at = if changing { now + 380 } else { 0 }
         s.lines[i].text = part.clone()
+        s.lines[i].speaker = speaker_of(parts[i - start])
         s.lines[i].stable = !confirmed.is_empty()
         if !s.translate || language == s.target { continue }
 
@@ -223,6 +240,8 @@ priv fn reset(mut s: Session) {
     s.reviewing = false
     s.scroll_review = false
     s.previewing = false
+    s.replying = false
+    s.reply_from = 0
 }
 
 priv fn ready(mut s: Session) {
@@ -290,15 +309,36 @@ priv fn hold(mut s: Session, index: u64, now: u64) {
     }
 }
 
-// Anchor the request to the words being read, including a held draft.
-// Reviewing an earlier question must never send later speech.
+// Begin with the phrase on screen and up to four before it. Everything said
+// from there on belongs to the conversation until replies are stopped.
+priv fn start_replies(mut s: Session) {
+    s.replying = true
+    s.reply_from = if s.cursor > 4 { s.cursor - 4 } else { 0 }
+    if s.lines.is_empty() || s.reviewing || s.visible { return }
+    s.cursor = s.lines.len() - 1
+    s.visible = true
+}
+
+// Bound a long call to its last 300 phrases.
+priv fn reply_start(s: Session) -> u64 {
+    let end = s.lines.len()
+    let recent = if end > 300 { end - 300 } else { 0 }
+    std.num.max(recent, std.num.min(s.reply_from, end))
+}
+
 priv fn reply_context(s: Session) -> str {
     let lines: Vec<str> = []
-    let end = std.num.min(s.cursor, s.lines.len())
-    let start = if end > 4 { end - 4 } else { 0 }
-    for i in start..end { lines.push(s.lines[i].text.clone()) }
-    lines.push(s.held.text.clone())
+    for i in reply_start(s)..s.lines.len() {
+        let row = s.lines[i]
+        let who = if row.speaker == 2 { "Me: " } else if row.speaker == 1 || s.audio == 0 { "Them: " } else { "" }
+        lines.push(std.text.join([who, row.text.clone()], ""))
+    }
     std.text.join(lines, "\n")
+}
+
+// Your own words add context, but don't need an answer.
+priv fn reply_due(s: Session) -> bool {
+    !s.lines.is_empty() && s.lines[s.lines.len() - 1].speaker != 2
 }
 
 priv fn resume(mut s: Session) {

@@ -1,4 +1,5 @@
 #import "Phrases.h"
+#import "Speakers.h"
 
 static BOOL endsSentence(NSString *token) {
     static NSSet *abbreviations;
@@ -86,4 +87,25 @@ NSString *captionPhrases(NSString *speech) {
     }
     if (words.count) [parts addObject:[words componentsJoinedByString:@" "]];
     return [parts componentsJoinedByString:@"\n"];
+}
+
+NSString *captionTurns(NSString *speech) {
+    NSCharacterSet *marks = [NSCharacterSet characterSetWithCharactersInString:OtherMark OwnMark];
+    NSMutableArray *rows = NSMutableArray.array;
+    NSString *who = @"";
+    NSUInteger at = 0;
+    while (at < speech.length) {
+        NSString *mark = [speech substringWithRange:NSMakeRange(at,1)];
+        if ([mark isEqual:OtherMark] || [mark isEqual:OwnMark]) {
+            who = [mark isEqual:OwnMark] ? @"2\t" : @"1\t";
+            at++;
+        }
+        NSRange next = [speech rangeOfCharacterFromSet:marks options:0 range:NSMakeRange(at,speech.length-at)];
+        NSUInteger end = next.length ? next.location : speech.length;
+        NSString *phrases = captionPhrases([speech substringWithRange:NSMakeRange(at,end-at)]);
+        for (NSString *phrase in [phrases componentsSeparatedByString:@"\n"])
+            if (phrase.length) [rows addObject:[who stringByAppendingString:phrase]];
+        at = end;
+    }
+    return [rows componentsJoinedByString:@"\n"];
 }

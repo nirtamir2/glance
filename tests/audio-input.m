@@ -1,5 +1,6 @@
 // Exercise both native paths without opening a microphone or a system tap.
 #import "Audio.m"
+#import "Speakers.m"
 
 static NSMutableData *received;
 static Action event;
@@ -112,6 +113,22 @@ int main(void) {
         supply(b,1600,.8);
         deliver(a,b,decoder,YES);
         NSCAssert(((const float *)received.bytes)[1700] == 1.0f,@"Summed samples must not exceed full scale");
+        // Track levels on the same clock the recognizer hears: their turn with
+        // some echo in the mic, then yours over line noise, then silence.
+        decoder.speakers = SpeakerTrack.new;
+        AudioFeed *theirs = [[AudioFeed alloc] initWithRate:48000], *yours = [[AudioFeed alloc] initWithRate:44100];
+        for (int i = 0; i < 300; i++) {
+            supply(theirs,480,i < 100 ? .1 : i < 200 ? .004 : 0);
+            supply(yours,441,i < 100 ? .06 : i < 200 ? .1 : 0);
+            deliver(theirs,yours,decoder,NO);
+        }
+        deliver(theirs,yours,decoder,YES);
+        NSCAssert([decoder.speakers from:3200 to:9600] == OtherSpeaker,@"Echo in the mic is still the other side");
+        NSCAssert([decoder.speakers from:19200 to:25600] == OwnSpeaker,@"Line noise doesn't claim your voice");
+        NSCAssert([decoder.speakers from:36800 to:43200] == UnknownSpeaker && [decoder.speakers from:90000 to:99999] == UnknownSpeaker,
+                  @"Silence and the future have no speaker");
+        for (int i = 0; i < 125; i++) [decoder.speakers addSystem:NULL count:0 mic:NULL count:0 total:16000];
+        NSCAssert([decoder.speakers from:3200 to:9600] == UnknownSpeaker,@"Overwritten audio can't name a speaker");
         puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz mixing and stop.");
     }
 }

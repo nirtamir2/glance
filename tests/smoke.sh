@@ -35,6 +35,33 @@ say -v Samantha -r 290 --file-format=WAVE --data-format=LEI16@16000 -o build/fas
 "$app" --smoke build/fast.wav en he | tee build/fast.txt
 grep -qi '^en.*thank you' build/fast.txt
 grep -q '^translation.*תודה' build/fast.txt
+# Both sides of a call: them on the left, you on the right a moment later,
+# with their voice leaking into your microphone.
+say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them.wav "Can we move the meeting to Thursday?"
+say -v Samantha -r 190 --file-format=WAVE --data-format=LEI16@16000 -o build/me.wav "Thursday is good for me. What time should I come?"
+say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them2.wav "Three in the afternoon."
+python3 - <<'PY'
+import array, wave
+def read(name):
+    with wave.open("build/"+name+".wav","rb") as f: return array.array("h",f.readframes(f.getnframes()))
+them, me, again = read("them"), read("me"), read("them2")
+gap = array.array("h",bytes(2*4000))
+silence = lambda a: array.array("h",bytes(2*len(a)))
+left = them + gap + silence(me) + gap + again + silence(gap*4)
+right = silence(them) + gap + me + gap + silence(again) + silence(gap*4)
+out = array.array("h")
+for x, y in zip(left,right):
+    out.append(x)
+    out.append(max(-32768,min(32767,y+x//3)))
+with wave.open("build/call.wav","wb") as f:
+    f.setparams((2,2,16000,0,"NONE","not compressed"))
+    f.writeframes(out.tobytes())
+PY
+"$app" --smoke build/call.wav en | tee build/call.txt
+awk '/Them: .*Thursday/ && !stage { stage=1 }
+     /Me: .*[Ww]hat time/ && stage==1 { stage=2 }
+     /Them: .*([Tt]hree|3)/ && stage==2 { stage=3 }
+     END { exit stage!=3 }' build/call.txt
 if say -v '?' | grep '^Carmit ' >/dev/null; then
   say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/he.wav "אנחנו יכולים לשלוח את זה ביום שישי, אם הלקוח יאשר."
   "$app" --smoke build/he.wav he | tee build/he.txt

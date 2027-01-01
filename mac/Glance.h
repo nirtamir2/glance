@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import "Speakers.h"
 
 // Event kinds mirror src/main.blood. Only this bridge crosses the Blood ABI.
 typedef NS_ENUM(uint64_t, Action) {
@@ -23,6 +24,8 @@ void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 
 @interface Recognizer : NSObject
+// Set only when both inputs are on. The mix is recognized, the track tells turns apart.
+@property SpeakerTrack *speakers;
 - (instancetype)initWithLanguage:(NSUInteger)language
                          output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
 - (void)feed:(const float *)pcm count:(NSUInteger)count;

@@ -79,15 +79,19 @@ To read at your own pace, open **Transcript** and scroll up or choose **Pause sc
 
 ### Suggested replies
 
-Open **Copilot** in the menu bar, turn on **Suggest replies** to show the models, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Wait for the last words, then click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout.
+Open **Copilot** in the menu bar, turn on **Suggest replies** to show the models, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout. The shortcut also works before anyone speaks.
 
-Glance holds the question while transcription continues. The reply appears as it arrives. Click the finished mint reply to copy it. A checkmark briefly replaces the arrow, and the reply stays open. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Click the arrow again, press **⌥⌘A** or press **Esc** to dismiss and catch up. You can also hold **⌥⌘A** and release to dismiss. A manual pause stays paused. Suggestions never speak, send a message or become part of your transcript.
+Replies stay on until you click the arrow or press **⌥⌘A** again. Captions keep moving while Glance follows the conversation, including what it suggested earlier, and offers a new reply after each short pause. The last suggestion stays on screen until the next one is ready. The model can also pass when nothing needs an answer. Silence and looking back don't stop replies. Stopping captions does, and so do two provider errors in a row.
+
+Click the mint reply to copy it. A checkmark briefly replaces the arrow. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Suggestions are text only. They never speak, send a message or become part of your transcript.
+
+With **System + mic**, Glance compares the two inputs to tell the other side from you, and never answers your own words. It can mislabel people who talk at the same time. With **Microphone** alone it can't tell who is speaking.
 
 Copilot is off by default. Glance uses your existing **Codex**, **Claude Code**, **Cursor** or **OpenCode** CLI sign-in. You can also choose a local chat model installed in **Ollama**. Glance reads model lists from the providers and available T3 Code caches. Credentials stay with each CLI.
 
 Search by name or enter a CLI model ID. OpenCode uses `provider/model`. Star a model to add it to **Favorites**. While the picker is open, use **⌘1** through **⌘9** to select a favorite, then click **Save**. Choose a reasoning level where supported. Codex **Fast mode** is optional and may cost more.
 
-While captions or a preview are active, Glance prepares the selected provider without sending any conversation text. Only a reply request shares the current phrase, up to four earlier phrases and your optional instructions. Cloud providers can retain this text and apply usage limits or charges. Glance never sends audio to a model. It remembers your provider and model, and discards instructions on quit. Replies can be inaccurate or visible while sharing your screen. Check them before speaking.
+While captions or a preview are active, Glance prepares the selected provider without sending any conversation text. While replies are on, each request shares your optional instructions and the conversation: up to four phrases before you started and everything since, limited to the last 300 phrases. Nothing is shared before you start or after you stop. Cloud providers can retain this text and apply usage limits or charges. Glance never sends audio to a model. It remembers your provider and model, and discards instructions on quit. Replies can be inaccurate or visible while sharing your screen. Check them before speaking.
 
 ### Privacy and limitations
 

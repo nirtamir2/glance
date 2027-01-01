@@ -1,12 +1,52 @@
 namespace glance
 
-test "suggestions end at the exact held question and include at most four previous phrases" {
+test "replies start with the phrase on screen and four before it, then follow the call" {
     let s = Session { lines: [
         Line { text: "old" }, Line { text: "one" }, Line { text: "two" },
-        Line { text: "three" }, Line { text: "four" }, Line { text: "corrected" },
-        Line { text: "newer" }
-    ], cursor: 5, held: Line { text: "question?" } }
-    assert reply_context(s) == "one\ntwo\nthree\nfour\nquestion?"
-    s.cursor = 0
-    assert reply_context(s) == "question?"
+        Line { text: "three" }, Line { text: "four" }, Line { text: "question?" }
+    ], committed: 6, cursor: 5, listening: true }
+    start_replies(mut s)
+    assert s.replying && s.visible && s.cursor == 5
+    assert reply_start(s) == 1
+    assert reply_context(s) == "Them: one\nThem: two\nThem: three\nThem: four\nThem: question?"
+    let _ = ingest(mut s, "one more thing", 0, false, false, 50)
+    assert reply_context(s).ends_with("Them: question?\nThem: one more thing")
+    assert reply_start(s) == 1
+}
+
+test "replies can start before anyone speaks" {
+    let s = Session { listening: true }
+    start_replies(mut s)
+    assert s.replying && !s.visible && reply_context(s) == "" && !reply_due(s)
+    let _ = ingest(mut s, "Hello?", 0, true, false, 10)
+    assert reply_context(s) == "Them: Hello?" && reply_due(s)
+}
+
+test "both inputs label each side and your own words never ask for an answer" {
+    let s = Session { listening: true, audio: 2, translate: false }
+    start_replies(mut s)
+    let _ = ingest(mut s, "1\tWhat time works?\n2\tLet me check.", 0, true, false, 10)
+    assert s.lines[0].text == "What time works?" && s.lines[1].text == "Let me check."
+    assert transcript(s) == "What time works?\n\nLet me check.\n"
+    assert reply_context(s) == "Them: What time works?\nMe: Let me check."
+    assert !reply_due(s)
+    let _ = ingest(mut s, "1\tSure.", 0, true, false, 20)
+    assert reply_due(s)
+}
+
+test "the microphone alone can't tell who is speaking" {
+    let s = Session { listening: true, audio: 1 }
+    start_replies(mut s)
+    let _ = ingest(mut s, "Where are you from?", 0, true, false, 10)
+    assert reply_context(s) == "Where are you from?" && reply_due(s)
+}
+
+test "a long call keeps its last 300 phrases and a cleared one stops" {
+    let s = Session { listening: true }
+    start_replies(mut s)
+    for i in 0..320 { let _ = ingest(mut s, "word", 0, true, false, i) }
+    assert reply_start(s) == 20
+    assert reply_context(s).split("\n").len() == 300
+    reset(mut s)
+    assert !s.replying && reply_start(s) == 0
 }

@@ -113,7 +113,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     SpeechCorrection correct;
     double committedThrough;
     NSMutableData *pending, *probe;
-    NSUInteger probeStart, received, decodedThrough, quietThrough;
+    NSUInteger heard, probeStart, received, decodedThrough, quietThrough;
     NSString *mismatch;
     BOOL triedIdentifier, hasOpenWords;
     void (^emit)(BOOL, NSUInteger, NSString *);
@@ -175,10 +175,17 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     if (!json || !strcmp(json,"[]")) return;
     NSData *data = [NSData dataWithBytesNoCopy:(void *)json length:strlen(json) freeWhenDone:NO];
     NSArray *events = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    // Word times restart with each stream. Its audio always ends at the
+    // last sample heard, including when a probe or held prefix is replayed.
+    SpeakerTrack *track = _speakers;
+    NSUInteger began = heard - MIN(heard,received);
+    Speaker (^speaker)(double, double) = track ? ^Speaker(double start, double stop) {
+        return [track from:began+(NSUInteger)(start*SpeechRate) to:began+(NSUInteger)(stop*SpeechRate)];
+    } : nil;
     for (NSDictionary *event in events) {
         BOOL final = [event[@"type"] isEqual:@"commit"];
         if (!final && ![event[@"type"] isEqual:@"partial"]) continue;
-        NSString *line = captionWords(event,final,&committedThrough);
+        NSString *line = captionWords(event,final,&committedThrough,speaker);
         // A growing streaming tail can be entirely phonetic guesses. Use
         // the full pass's word times, even when an older sentence stays open.
         NSArray *open = event[@"open"];
@@ -322,6 +329,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
         while (n) {
             // When catching up after a busy tap, still evaluate short windows.
             NSUInteger block = MIN(n,SpeechRate/10);
+            heard += block;
             [self decode:pcm count:block];
             pcm += block;
             n -= block;
@@ -330,6 +338,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     }
     while (n) {
         NSUInteger block = MIN(320,n);
+        heard += block;
         float peak = 0;
         for (NSUInteger i=0; i<block; i++) peak = fmaxf(peak, fabsf(pcm[i]));
         quiet = peak < 0.005 ? quiet + block : 0;
@@ -362,13 +371,17 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 int smokeTest(NSString *path, NSUInteger language) {
     NSString *target = LanguageChoice.current.enabled ? LanguageChoice.current.target : nil;
     AVAudioFile *in = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:path] error:nil];
-    if (!in || in.processingFormat.sampleRate != 16000 || in.processingFormat.channelCount != 1) return 2;
+    // A stereo file stands in for a call: the other side on the left, you on the right.
+    BOOL call = in.processingFormat.channelCount == 2;
+    if (!in || in.processingFormat.sampleRate != 16000 || (!call && in.processingFormat.channelCount != 1)) return 2;
     __block BOOL partial = NO, final = NO, failed = NO;
     Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
         if (!done) { partial = YES; return; }
         final = YES;
-        for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
-            printf("%s\t%s\n",speechCodes()[lang].UTF8String,phrase.UTF8String);
+        for (NSString *turn in [captionTurns(text) componentsSeparatedByString:@"\n"]) {
+            NSString *phrase = [turn componentsSeparatedByString:@"\t"].lastObject;
+            NSString *who = [turn hasPrefix:@"1\t"] ? @"Them: " : [turn hasPrefix:@"2\t"] ? @"Me: " : @"";
+            printf("%s\t%s%s\n",speechCodes()[lang].UTF8String,who.UTF8String,phrase.UTF8String);
             if (!translationRoute(speechCodes()[lang],target).count) continue;
             NSString *result = translateText(phrase,speechCodes()[lang],target,true);
             if (![result length]) failed = YES;
@@ -376,8 +389,15 @@ int smokeTest(NSString *path, NSUInteger language) {
         }
     }];
     AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:in.processingFormat frameCapacity:320];
-    while ([in readIntoBuffer:buf error:nil] && buf.frameLength)
-        [r feed:buf.floatChannelData[0] count:buf.frameLength];
+    if (call) r.speakers = SpeakerTrack.new;
+    while ([in readIntoBuffer:buf error:nil] && buf.frameLength) {
+        float *x = buf.floatChannelData[0], *y = call ? buf.floatChannelData[1] : NULL;
+        if (call) {
+            [r.speakers addSystem:x count:buf.frameLength mic:y count:buf.frameLength total:buf.frameLength];
+            for (NSUInteger i=0; i<buf.frameLength; i++) x[i] = fmaxf(-1,fminf(1,x[i]+y[i]));
+        }
+        [r feed:x count:buf.frameLength];
+    }
     [r finish];
     return partial && final && !failed ? 0 : 1;
 }

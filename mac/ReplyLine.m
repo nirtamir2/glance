@@ -131,7 +131,8 @@ static NSPasteboard *replyTestBoard;
     [_answer show:nil action:nil];
     [_translation show:nil action:nil];
 }
-- (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state width:(CGFloat)width {
+- (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state
+          width:(CGFloat)width minimum:(CGFloat)minimum {
     _answer.label.textColor = state == ReplyWaiting || state == ReplyFailed ? NSColor.lightGrayColor : mint();
     [_answer show:answer action:state == ReplyReady ? @"Copy reply" : nil];
     [_translation show:translation action:state == ReplyReady ? @"Copy translation" : nil];
@@ -143,8 +144,12 @@ static NSPasteboard *replyTestBoard;
         row.label.frame = NSMakeRect(24,3,width-52,h);
         y += h+6;
     }
+    // Keep a shorter reply at the top of the space an earlier one needed.
+    CGFloat height = MAX(minimum,y+8);
+    for (ReplyRow *row in @[_translation,_answer])
+        if (!row.hidden) [row setFrameOrigin:NSMakePoint(0,NSMinY(row.frame)+height-y-8)];
     self.needsDisplay = YES;
-    return y+8;
+    return height;
 }
 - (void)drawRect:(NSRect)dirty {
     [[NSColor colorWithWhite:1 alpha:.16] setFill];

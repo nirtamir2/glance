@@ -107,12 +107,12 @@ static void testWordIntervals(void) {
     NSDictionary *one = @{@"text":@"Wait", @"start":@0.1, @"end":@0.4};
     NSDictionary *two = @{@"text":@"wait", @"start":@0.5, @"end":@0.8};
     NSDictionary *draft = @{@"open":@[one], @"tail":@[one,two]};
-    NSCAssert([captionWords(draft,NO,&end) isEqual:@"Wait wait"] && !end, @"Overlapping draft ranges appear once");
+    NSCAssert([captionWords(draft,NO,&end,nil) isEqual:@"Wait wait"] && !end, @"Overlapping draft ranges appear once");
     NSDictionary *commit = @{@"words":@[one]};
-    NSCAssert([captionWords(commit,YES,&end) isEqual:@"Wait"],@"First commit");
-    NSCAssert(!captionWords(commit,YES,&end).length,@"Replayed commit");
-    NSCAssert([captionWords(draft,NO,&end) isEqual:@"wait"],@"The next spoken repetition survives");
-    NSCAssert([captionWords(@{@"words":@[two]},YES,&end) isEqual:@"wait"],@"Repeated speech is saved twice");
+    NSCAssert([captionWords(commit,YES,&end,nil) isEqual:@"Wait"],@"First commit");
+    NSCAssert(!captionWords(commit,YES,&end,nil).length,@"Replayed commit");
+    NSCAssert([captionWords(draft,NO,&end,nil) isEqual:@"wait"],@"The next spoken repetition survives");
+    NSCAssert([captionWords(@{@"words":@[two]},YES,&end,nil) isEqual:@"wait"],@"Repeated speech is saved twice");
 }
 
 static void testPhrases(void) {
@@ -123,7 +123,7 @@ static void testPhrases(void) {
     double end = 0;
     NSDictionary *breath = @{@"words":@[@{@"text":@"We can wait",@"start":@0.0,@"end":@1.0},
                                         @{@"text":@"just a minute",@"start":@1.5,@"end":@2.0}]};
-    NSCAssert([captionPhrases(captionWords(breath,YES,&end)) isEqual:@"We can wait\njust a minute"],@"Speech gap");
+    NSCAssert([captionPhrases(captionWords(breath,YES,&end,nil)) isEqual:@"We can wait\njust a minute"],@"Speech gap");
     NSCAssert([captionPhrases(@"The first draft was\u2028rough.") isEqual:@"The first draft was rough."],
               @"A pause before the final word keeps the sentence together");
     NSCAssert([captionPhrases(@"The first draft was\u2028rough") isEqual:@"The first draft was rough"],
@@ -137,6 +137,26 @@ static void testPhrases(void) {
     for (NSString *part in [parts componentsSeparatedByString:@"\n"]) {
         NSCAssert([part componentsSeparatedByString:@" "].count <= 15,@"Bound uninterrupted speech");
     }
+}
+
+// The mix is one stream. Word times and input levels tell the sides apart.
+static void testTurns(void) {
+    NSDictionary *(^word)(NSString *,double,double) = ^(NSString *text, double start, double stop) {
+        return @{@"text":text,@"start":@(start),@"end":@(stop)};
+    };
+    Speaker (^sides)(double,double) = ^Speaker(double start, double stop) {
+        return start < 1 ? OtherSpeaker : start < 2 ? OwnSpeaker : start < 3 ? UnknownSpeaker : OtherSpeaker;
+    };
+    double end = 0;
+    NSDictionary *call = @{@"words":@[word(@"What",.1,.3),word(@"time?",.3,.6),word(@"Let",1,1.2),word(@"me",1.2,1.4),
+                                      word(@"check.",2.1,2.4),word(@"Sure.",3.2,3.5)]};
+    NSString *line = captionWords(call,YES,&end,sides);
+    NSCAssert([captionTurns(line) isEqual:@"1\tWhat time?\n2\tLet me check.\n1\tSure."],@"Turns stay with their speaker %@",line);
+    end = 0;
+    Speaker (^late)(double,double) = ^Speaker(double start, double stop) { return start == 1 ? OwnSpeaker : OtherSpeaker; };
+    NSDictionary *slip = @{@"words":@[word(@"We",.1,.3),word(@"agreed",.3,.9),word(@"today",1.0,1.2),word(@"already",1.2,1.5)]};
+    NSCAssert([captionTurns(captionWords(slip,YES,&end,late)) isEqual:@"1\tWe agreed today already"],@"One mistimed word isn't a turn");
+    NSCAssert([captionTurns(@"We can wait.\u2028Yes.") isEqual:captionPhrases(@"We can wait.\u2028Yes.")],@"One input has no labels");
 }
 
 static void testScroll(void) {
@@ -188,6 +208,7 @@ static void testReviewExit(void) {
 
 static void testFastSpeech(void) {
     testPhrases();
+    testTurns();
     testScroll();
     gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0);
     gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0);
