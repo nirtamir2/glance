@@ -44,6 +44,43 @@ static void testReplyCatalog(void) {
               validReplyID(@"Ollama",@"qwen:1.5b"),@"Only supported providers and model identifiers");
 }
 
+// Off must be obvious before any model choice, and must not start a provider.
+static void testReplySwitch(void) {
+    ReplyModel.current.enabled = NO;
+    CopilotSettings *settings = CopilotSettings.new;
+    [settings showWindow:nil];
+    NSView *root = settings.window.contentView;
+    CGFloat top = NSMaxY(settings.window.frame), compact = NSHeight(root.frame);
+    NSCAssert([settings.status.stringValue isEqual:@"Off"] && settings.setup.hidden && !settings.catalog && compact < 150,
+              @"Only the switch shows while replies are off");
+    NSCAssert(settings.save.hidden && [settings.cancel.title isEqual:@"Close"],@"Nothing to save while off");
+    NSCAssert(NSContainsRect(root.bounds,settings.toggle.frame) && !NSIntersectsRect(settings.toggle.frame,settings.cancel.frame) &&
+              !NSIntersectsRect(settings.summary.frame,settings.cancel.frame),@"Compact layout fits");
+    snap(root,@"build/copilot-off.png");
+    [settings.toggle performClick:nil];
+    for (int i=0;!settings.visible.count && i<30;i++) pumpReplyEvents();
+    NSCAssert([settings.status.stringValue isEqual:@"On"] && !settings.setup.hidden && settings.visible.count &&
+              !settings.save.hidden && NSHeight(root.frame) == 510 && NSMaxY(settings.window.frame) == top,
+              @"Turning on reveals the models below the switch");
+    NSCAssert(NSMaxX(settings.list.subviews.lastObject.frame) <= NSWidth(settings.scroll.contentView.bounds),
+              @"The scroll bar leaves room for the stars");
+    settleMotion();
+    snap(root,@"build/copilot-on.png");
+    [settings.toggle performClick:nil];
+    NSCAssert(settings.setup.hidden && settings.save.hidden && NSHeight(root.frame) == compact &&
+              NSMaxY(settings.window.frame) == top,@"Turning back off folds the models away");
+    [settings close];
+    NSCAssert(!ReplyModel.current.enabled,@"Closing without saving leaves replies off");
+    ReplyModel.current.enabled = YES;
+    [settings showWindow:nil];
+    [settings.toggle performClick:nil];
+    NSCAssert(settings.setup.hidden && !settings.save.hidden && settings.save.enabled,@"Turning off a saved setup needs Save");
+    settleMotion();
+    snap(root,@"build/copilot-turning-off.png");
+    [settings close];
+    NSCAssert(ReplyModel.current.enabled,@"Cancel keeps replies on");
+}
+
 static void testModelPicker(void) {
     CopilotSettings *settings = CopilotSettings.new;
     [settings showWindow:nil];
@@ -208,6 +245,7 @@ static void testReplies(void) {
     [ReplyRequest prepare:model];
     ReplyRequest *prepared = standby;
     testReplyCatalog();
+    testReplySwitch();
     testModelPicker();
     gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),true,0);
     CGFloat top = NSMaxY(panel.frame);

@@ -79,7 +79,7 @@ To read at your own pace, open **Transcript** and scroll up or choose **Pause sc
 
 ### Suggested replies
 
-Open **Copilot** in the menu bar, turn on **Suggest replies**, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Wait for the last words, then click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout.
+Open **Copilot** in the menu bar, turn on **Suggest replies** to show the models, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Wait for the last words, then click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout.
 
 Glance holds the question while transcription continues. The reply appears as it arrives. Click the finished mint reply to copy it. A checkmark briefly replaces the arrow, and the reply stays open. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Click the arrow again, press **⌥⌘A** or press **Esc** to dismiss and catch up. You can also hold **⌥⌘A** and release to dismiss. A manual pause stays paused. Suggestions never speak, send a message or become part of your transcript.
 

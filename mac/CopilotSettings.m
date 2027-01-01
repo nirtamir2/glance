@@ -1,6 +1,7 @@
 #import "Copilot.h"
 
 static NSString *const favoritesTab = @"Favorites";
+static const CGFloat setupHeight = 385;
 
 static NSImage *providerIcon(NSString *provider) {
     if ([provider isEqual:favoritesTab])
@@ -102,9 +103,9 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
 @interface CopilotSettings : NSWindowController <NSSearchFieldDelegate>
 @property NSSearchField *search;
 @property NSSwitch *toggle;
-@property NSTextField *instructions, *note, *privacy;
-@property NSButton *save;
-@property NSView *rail, *options;
+@property NSTextField *status, *summary, *instructions, *note, *privacy;
+@property NSButton *save, *cancel;
+@property NSView *setup, *rail, *options;
 @property NSScrollView *scroll;
 @property ModelList *list;
 @property NSMutableDictionary<NSString *,NSArray<ReplyChoice *> *> *catalog;
@@ -143,14 +144,22 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     NSView *root = panel.contentView;
     root.wantsLayer = YES;
     root.layer.backgroundColor = [NSColor colorWithWhite:.115 alpha:1].CGColor;
-    pickerLabel(root,@"Suggest replies",NSMakeRect(20,467,320,24),17,YES);
-    pickerLabel(root,@"Click the reply arrow in the notch or press ⌥⌘A.",NSMakeRect(20,447,510,20),13,NO);
+    NSTextField *title = pickerLabel(root,@"Suggest replies",NSMakeRect(20,467,320,24),17,YES);
+    _summary = pickerLabel(root,@"",NSMakeRect(20,447,490,20),13,NO);
+    _status = pickerLabel(root,@"",NSMakeRect(520,462,46,20),15,YES);
+    _status.alignment = NSTextAlignmentRight;
+    _status.accessibilityElement = NO; // The switch already announces its state.
     _toggle = NSSwitch.new;
     _toggle.frame = NSMakeRect(574,459,44,26);
     _toggle.target = self;
-    _toggle.action = @selector(validate);
+    _toggle.action = @selector(switchReplies:);
     _toggle.accessibilityLabel = @"Suggest replies";
     [root addSubview:_toggle];
+    // The switch comes first. Everything below it belongs to the on state, so
+    // the window folds up to the switch alone while replies are off.
+    _setup = [[NSView alloc] initWithFrame:NSMakeRect(0,0,636,440)];
+    [root addSubview:_setup];
+    for (NSView *view in @[title,_summary,_status,_toggle,_setup]) view.autoresizingMask = NSViewMinYMargin;
 
     NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(20,158,596,276)];
     box.wantsLayer = YES;
@@ -158,7 +167,7 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     box.layer.borderWidth = 1;
     box.layer.borderColor = [NSColor colorWithWhite:1 alpha:.12].CGColor;
     box.layer.backgroundColor = [NSColor colorWithWhite:.145 alpha:1].CGColor;
-    [root addSubview:box];
+    [_setup addSubview:box];
     for (NSValue *rect in @[[NSValue valueWithRect:NSMakeRect(143,0,1,276)],
                             [NSValue valueWithRect:NSMakeRect(445,0,1,276)],
                             [NSValue valueWithRect:NSMakeRect(144,235,301,1)]]) {
@@ -200,18 +209,17 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     _options = [[NSView alloc] initWithFrame:NSMakeRect(446,0,150,276)];
     [box addSubview:_options];
 
-    _note = pickerLabel(root,@"",NSMakeRect(20,128,596,22),12,NO);
-    pickerLabel(root,@"Instructions",NSMakeRect(20,96,102,20),13,YES);
+    _note = pickerLabel(_setup,@"",NSMakeRect(20,128,596,22),12,NO);
+    pickerLabel(_setup,@"Instructions",NSMakeRect(20,96,102,20),13,YES);
     _instructions = [NSTextField textFieldWithString:@""];
     _instructions.placeholderString = @"Optional, e.g. “Keep it casual”";
     _instructions.frame = NSMakeRect(118,94,498,25);
     _instructions.accessibilityLabel = @"Optional instructions until quit";
-    [root addSubview:_instructions];
-    _privacy = pickerLabel(root,@"",NSMakeRect(20,45,596,40),12,NO);
-    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(close)];
-    cancel.keyEquivalent = @"\e";
-    cancel.frame = NSMakeRect(441,11,85,30);
-    [root addSubview:cancel];
+    [_setup addSubview:_instructions];
+    _privacy = pickerLabel(_setup,@"",NSMakeRect(20,45,596,40),12,NO);
+    _cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(close)];
+    _cancel.keyEquivalent = @"\e";
+    [root addSubview:_cancel];
     _save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(apply)];
     _save.keyEquivalent = @"\r";
     _save.frame = NSMakeRect(529,11,90,30);
@@ -233,10 +241,37 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     if (model.fast) [_fast addObject:_selection.key];
     _tab = [_favorites containsObject:_selection.key] ? favoritesTab : model.provider;
     _search.stringValue = @"";
-    [self refresh];
+    _catalog = nil;
+    _generation++;
+    [self showSetup];
     [NSApp activate];
     [super showWindow:sender];
-    [self.window makeFirstResponder:_search];
+    [self.window makeFirstResponder:_toggle.state ? _search : _toggle];
+}
+- (void)switchReplies:(id)sender {
+    [self showSetup];
+    if (_toggle.state) [self.window makeFirstResponder:_search];
+}
+
+// Providers are not contacted for their models until replies are switched on.
+- (void)showSetup {
+    BOOL on = _toggle.state;
+    _status.stringValue = on ? @"On" : @"Off";
+    _status.textColor = on ? NSColor.systemGreenColor : NSColor.labelColor;
+    _summary.stringValue = on ? @"Click the reply arrow in the notch or press ⌥⌘A." :
+        @"Turn on to choose a model and get a reply arrow in the notch.";
+    _setup.hidden = !on;
+    // With nothing to save, a Save button could pass for turning replies on.
+    _save.hidden = !on && !ReplyModel.current.enabled;
+    _cancel.title = _save.hidden ? @"Close" : @"Cancel";
+    _cancel.frame = NSMakeRect(_save.hidden ? 534 : 441,11,85,30);
+    NSRect frame = self.window.frame;
+    CGFloat height = NSHeight([self.window frameRectForContentRect:NSMakeRect(0,0,636,on ? 510 : 510-setupHeight)]);
+    frame.origin.y += NSHeight(frame)-height;
+    frame.size.height = height;
+    [self.window setFrame:frame display:YES];
+    if (on && !_catalog) [self refresh];
+    else [self validate];
 }
 - (void)close {
     _generation++;
@@ -328,6 +363,10 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     _list.subviews = @[];
     CGFloat w = NSWidth(_scroll.contentView.bounds);
     _list.frame = NSMakeRect(0,0,w,MAX(NSHeight(_scroll.contentView.bounds),_visible.count*32));
+    // A longer list can bring in a scroll bar. Measure again so it never covers the stars.
+    [_scroll tile];
+    w = NSWidth(_scroll.contentView.bounds);
+    [_list setFrameSize:NSMakeSize(w,NSHeight(_list.frame))];
     if (resetScroll) [_list scrollPoint:NSZeroPoint];
     if (!_visible.count) {
         NSString *message = _errors[_tab] ?: (favorites && !_favorites.count ?
@@ -390,7 +429,7 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     for (ReplyChoice *item in _visible) if ([item.key isEqual:button.value]) { [self pick:item]; break; }
 }
 - (BOOL)pickFavorite:(NSUInteger)slot {
-    if (slot >= _favorites.count) return NO;
+    if (!_toggle.state || slot >= _favorites.count) return NO;
     NSString *key = _favorites[slot];
     NSArray *parts = [key componentsSeparatedByString:@"|"];
     if (parts.count != 2 || !validReplyID(parts.firstObject,parts.lastObject)) return NO;
