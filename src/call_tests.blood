@@ -1,0 +1,72 @@
+namespace glance
+
+priv fn call() -> Session {
+    let s = Session { starting: true, audio: 2 }
+    ready(mut s)
+    s
+}
+
+test "your answer joins the transcript and leaves their question on screen" {
+    let s = call()
+    let asked = ingest(mut s, "Can you finish by Thursday?", 0, true, false, 1000)
+    assert translated(mut s, asked[0].id, "אפשר לסיים עד יום חמישי?") == 1
+    let before = live_text(s.lines[s.cursor], 2000)
+    let answer = remember(mut s, "Yes.\nI will send it.", 0, 2000)
+    assert answer.len() == 2 && answer[0].complete && answer[1].id != answer[0].id
+    assert s.cursor == 0 && s.lines.len() == 1 && live_text(s.lines[s.cursor], 2000) == before
+    assert pace(mut s, 9000) == 0 && s.cursor == 0
+    assert s.rows.len() == 3 && speaker(s, 0) == 1 && speaker(s, 2) == 2
+    assert transcript(s) == "Them:\nCan you finish by Thursday?\nאפשר לסיים עד יום חמישי?\n\nMe:\nYes.\n\nI will send it.\n"
+}
+
+test "your words never interrupt a sentence they are still saying" {
+    let s = call()
+    let _ = ingest(mut s, "The budget stays at", 0, false, false, 1000)
+    let _ = remember(mut s, "Wait, twelve thousand.", 0, 1200)
+    assert s.lines.len() == 1 && s.committed == 0 && s.visible
+    let _ = ingest(mut s, "The budget stays at fifteen thousand.", 0, true, false, 1500)
+    assert s.lines[0].row == 1
+    assert transcript(s) == "Me:\nWait, twelve thousand.\n\nThem:\nThe budget stays at fifteen thousand.\n"
+}
+
+test "a translation finds its own side" {
+    let s = call()
+    let theirs = ingest(mut s, "Hello.", 0, true, false, 1000)
+    let mine = remember(mut s, "Hello.", 0, 1100)
+    assert awaiting_translation(s, completed(s, 1))
+    assert translated(mut s, mine[0].id, "שלום לך.") == 0
+    assert translated_mine(mut s, mine[0].id, "שלום לך.") == 2
+    assert !awaiting_translation(s, completed(s, 1)) && awaiting_translation(s, completed(s, 0))
+    assert translated_mine(mut s, theirs[0].id, "לא") == 0 && translated_mine(mut s, 0, "לא") == 0
+    assert translated(mut s, theirs[0].id, "שלום.") == 1
+    assert transcript(s) == "Them:\nHello.\nשלום.\n\nMe:\nHello.\nשלום לך.\n"
+}
+
+test "words already in the target language need no translation" {
+    let s = call()
+    assert remember(mut s, "כן, אפשר.", 1, 1000).is_empty()
+    assert !awaiting_translation(s, completed(s, 0))
+    s.translate = false
+    assert remember(mut s, "Sure.", 0, 1100).is_empty() && remember(mut s, "", 0, 1200).is_empty()
+    assert s.rows.len() == 2
+}
+
+test "a new session with one input has no labels" {
+    let s = call()
+    let old = remember(mut s, "Bye.", 0, 1000)
+    s.audio = 0
+    s.starting = true
+    ready(mut s)
+    assert s.rows.is_empty() && s.mine.is_empty()
+    assert translated_mine(mut s, old[0].id, "להתראות") == 0
+    let _ = ingest(mut s, "שלום", 1, true, false, 2000)
+    assert speaker(s, 0) == 0 && transcript(s) == "שלום\n"
+}
+
+test "changing the source after a call keeps its labels" {
+    let s = call()
+    let _ = remember(mut s, "כן.", 1, 1000)
+    s.listening = false
+    s.audio = 0
+    assert transcript(s) == "Me:\nכן.\n"
+}

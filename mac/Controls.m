@@ -730,7 +730,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     NSString *locked = controls.sources.enabled ? nil : @"Stop captions to change the audio source.";
     [controls.sources setToolTip:locked ?: @"Capture Mac audio only. Microphone off." forSegment:SystemSound];
     [controls.sources setToolTip:locked ?: @"Use the default microphone. Glance asks for access when you start." forSegment:Microphone];
-    [controls.sources setToolTip:locked ?: @"Capture Mac audio and your microphone together. Use headphones to avoid echo." forSegment:BothSources];
+    [controls.sources setToolTip:locked ?: @"Caption the other side and add your own words to the transcript as Me. Headphones work best." forSegment:BothSources];
     controls.readerButton.enabled = count > 0 || live;
     controls.history.shortcut = hasHistoryKey ? @"⌥⌘B" : @"";
     controls.history.enabled = (review & CanPause) != 0;

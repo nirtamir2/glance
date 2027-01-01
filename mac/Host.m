@@ -289,7 +289,7 @@ void gc_hide(void) {
     }
 }
 
-static BOOL rightToLeft(NSString *text) {
+BOOL rightToLeft(NSString *text) {
     NSCharacterSet *letters = NSCharacterSet.letterCharacterSet;
     for (NSUInteger i=0; i<text.length; i++) {
         unichar c = [text characterAtIndex:i];
@@ -888,9 +888,14 @@ Event gc_next(void) {
                     continue;
                 }
                 NSString *value = event[2];
-                if (action == Partial || action == Final) value = captionTurns(value);
-                if (action == Final && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
-                    action = FinalWithTail;
+                if (action == Partial || action == Final || action == OwnWords) value = captionPhrases(value);
+                // Your own line can land between a commit and the rest of its draft.
+                if (action == Final) for (NSArray *next in events) {
+                    Action following = [next[0] unsignedLongLongValue];
+                    if (following == OwnWords) continue;
+                    if (following == Partial) action = FinalWithTail;
+                    break;
+                }
                 payload = [value dataUsingEncoding:NSUTF8StringEncoding];
                 return (Event){action,[event[1] unsignedLongLongValue]};
             }

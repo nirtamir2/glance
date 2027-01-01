@@ -76,33 +76,32 @@ static void receive(Ring *r, const AudioBufferList *list) {
 }
 @end
 
-// The tap and microphone can run at different rates and callback sizes. Mix
-// after resampling. Limit the wait for a missing partner to 100 ms, and send
-// any unpaired tail on stop. Single-source sessions never wait for a partner.
-static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, BOOL flush) {
-    NSMutableData *a = system.pending, *b = mic.pending;
-    NSUInteger na = a.length / sizeof(float), nb = b.length / sizeof(float);
+// Take exactly n samples. An input that has nothing yet was silent.
+static NSData *take(AudioFeed *feed, NSUInteger n) {
+    NSMutableData *pending = feed.pending, *chunk = [NSMutableData dataWithLength:n*sizeof(float)];
+    NSRange ready = NSMakeRange(0,MIN(pending.length,chunk.length));
+    memcpy(chunk.mutableBytes,pending.bytes,ready.length);
+    [pending replaceBytesInRange:ready withBytes:NULL length:0];
+    return chunk;
+}
+
+// The tap and microphone can run at different rates and callback sizes. Keep
+// both sides on one clock after resampling, so an echo lines up with the call.
+// Limit the wait for a missing partner to 100 ms, and send any unpaired tail on
+// stop. Single-source sessions never wait for a partner.
+static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, Recognizer *own, dispatch_queue_t lane, BOOL flush) {
+    NSUInteger na = system.pending.length / sizeof(float), nb = mic.pending.length / sizeof(float);
     NSUInteger n = MAX(na,nb);
-    if (system && mic && !flush) n = MAX(MIN(na,nb), n > 1600 ? n-1600 : 0);
+    if (own && !flush) n = MAX(MIN(na,nb), n > 1600 ? n-1600 : 0);
     if (!n) return;
-    const float *x = a.bytes, *y = b.bytes;
-    if (system && mic) [decoder.speakers addSystem:x count:na mic:y count:nb total:n];
-    if (na && nb) {
-        float mixed[Chunk];
-        for (NSUInteger start = 0; start < n; start += Chunk) {
-            NSUInteger size = MIN(Chunk,n-start);
-            for (NSUInteger i = 0; i < size; ++i) {
-                NSUInteger j = start+i;
-                float sum = (j < na ? x[j] : 0) + (j < nb ? y[j] : 0);
-                mixed[i] = fmaxf(-1, fminf(1, sum));
-            }
-            [decoder feed:mixed count:size];
-        }
-    } else {
-        [decoder feed:na ? x : y count:n];
-    }
-    [a replaceBytesInRange:NSMakeRange(0,MIN(n,na)*sizeof(float)) withBytes:NULL length:0];
-    [b replaceBytesInRange:NSMakeRange(0,MIN(n,nb)*sizeof(float)) withBytes:NULL length:0];
+    if (own) {
+        NSData *call = take(system,n), *voice = take(mic,n);
+        // Your side runs on its own queue and never holds up the live caption.
+        dispatch_async(lane,^{ @autoreleasepool {
+            [own feed:voice.bytes over:call.bytes count:n];
+        } });
+        [decoder feed:call.bytes count:n];
+    } else [decoder feed:take(system ?: mic,n).bytes count:n];
 }
 
 @interface Sound : NSObject {
@@ -111,9 +110,9 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, BOOL
     AudioFeed *system, *mic;
     AVAudioEngine *engine;
     id inputObserver;
-    dispatch_queue_t worker;
+    dispatch_queue_t worker, lane;
     dispatch_source_t wake;
-    Recognizer *decoder;
+    Recognizer *decoder, *own;
     BOOL running, connected, micTap;
 }
 - (void)end:(NSString *)error;
@@ -128,7 +127,7 @@ static Sound *active;
             dispatch_async(dispatch_get_main_queue(), ^{ [self end:error.localizedDescription]; });
             return;
         }
-        deliver(system,mic,decoder,flush);
+        deliver(system,mic,decoder,own,lane,flush);
     }
 }
 
@@ -231,7 +230,15 @@ static Sound *active;
         self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
             dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
         }];
-        if (source == BothSources) self->decoder.speakers = SpeakerTrack.new;
+        // One recognizer on a mix of both loses whole sentences when people
+        // talk at once. Give each side its own.
+        if (source == BothSources && self->decoder) {
+            self->lane = dispatch_queue_create("glance.own", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+            self->own = [[Recognizer alloc] initSharing:self->decoder output:^(BOOL final,NSUInteger lang,NSString *text) {
+                if (final) dispatch_async(dispatch_get_main_queue(),^{ post(OwnWords,lang,text); });
+            }];
+            if (!self->own) self->decoder = nil;
+        }
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
@@ -281,9 +288,14 @@ static Sound *active;
         if (self->connected) [self drain:YES];
         [self->decoder finish];
         self->decoder = nil;
-        dispatch_async(dispatch_get_main_queue(),^{
-            if (active == self) active = nil;
-            post(error ? Failed : Stopped,0,error);
+        // Your last words may still be in line behind it.
+        dispatch_async(self->lane ?: self->worker,^{
+            [self->own finish];
+            self->own = nil;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (active == self) active = nil;
+                post(error ? Failed : Stopped,0,error);
+            });
         });
     });
 }

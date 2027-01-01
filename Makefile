@@ -52,7 +52,7 @@ test: check all test-audio test-saving
 
 test-audio:
 	mkdir -p build
-	clang -Wall -Werror -fobjc-arc -Imac tests/audio-input.m -framework AppKit -framework AVFoundation -framework CoreAudio -framework AudioToolbox -o build/audio-test
+	clang -Wall -Werror -fobjc-arc -Imac tests/audio-input.m -framework Accelerate -framework AppKit -framework AVFoundation -framework CoreAudio -framework AudioToolbox -o build/audio-test
 	build/audio-test
 
 test-saving:

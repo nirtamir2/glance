@@ -139,24 +139,28 @@ static void testPhrases(void) {
     }
 }
 
-// The mix is one stream. Word times and input levels tell the sides apart.
-static void testTurns(void) {
+// Without headphones your side also hears the call. Leave those words out.
+static void testEchoWords(void) {
     NSDictionary *(^word)(NSString *,double,double) = ^(NSString *text, double start, double stop) {
         return @{@"text":text,@"start":@(start),@"end":@(stop)};
     };
-    Speaker (^sides)(double,double) = ^Speaker(double start, double stop) {
-        return start < 1 ? OtherSpeaker : start < 2 ? OwnSpeaker : start < 3 ? UnknownSpeaker : OtherSpeaker;
-    };
+    BOOL (^until)(double,double) = ^BOOL(double start, double stop) { return start < 2; };
     double end = 0;
-    NSDictionary *call = @{@"words":@[word(@"What",.1,.3),word(@"time?",.3,.6),word(@"Let",1,1.2),word(@"me",1.2,1.4),
-                                      word(@"check.",2.1,2.4),word(@"Sure.",3.2,3.5)]};
-    NSString *line = captionWords(call,YES,&end,sides);
-    NSCAssert([captionTurns(line) isEqual:@"1\tWhat time?\n2\tLet me check.\n1\tSure."],@"Turns stay with their speaker %@",line);
+    NSDictionary *mixed = @{@"words":@[word(@"What",.1,.3),word(@"time?",.3,.6),word(@"Let",2.1,2.3),word(@"me",2.3,2.4),word(@"check.",2.4,2.8)]};
+    NSCAssert([captionWords(mixed,YES,&end,until) isEqual:@"Let me check."] && end == 2.8,@"Keep only your words");
     end = 0;
-    Speaker (^late)(double,double) = ^Speaker(double start, double stop) { return start == 1 ? OwnSpeaker : OtherSpeaker; };
-    NSDictionary *slip = @{@"words":@[word(@"We",.1,.3),word(@"agreed",.3,.9),word(@"today",1.0,1.2),word(@"already",1.2,1.5)]};
-    NSCAssert([captionTurns(captionWords(slip,YES,&end,late)) isEqual:@"1\tWe agreed today already"],@"One mistimed word isn't a turn");
-    NSCAssert([captionTurns(@"We can wait.\u2028Yes.") isEqual:captionPhrases(@"We can wait.\u2028Yes.")],@"One input has no labels");
+    NSDictionary *echo = @{@"words":@[word(@"See",.1,.3),word(@"you",.3,.5),word(@"soon.",.5,.9)]};
+    NSCAssert(!captionWords(echo,YES,&end,until).length && end == .9,@"A pure echo leaves no line and isn't read again");
+    end = 0;
+    BOOL (^missed)(double,double) = ^BOOL(double start, double stop) { return start != .3; };
+    NSCAssert(!captionWords(echo,YES,&end,missed).length,@"One missed word inside an echo isn't yours");
+    end = 0;
+    NSDictionary *answer = @{@"words":@[word(@"Ready?",.1,.5),word(@"Yes.",1,1.3),word(@"Great.",1.8,2.1)]};
+    BOOL (^theirs)(double,double) = ^BOOL(double start, double stop) { return start != 1; };
+    NSCAssert([captionWords(answer,YES,&end,theirs) isEqual:@"Yes."],@"A short answer after a pause is yours");
+    end = 0;
+    BOOL (^slip)(double,double) = ^BOOL(double start, double stop) { return start == .3; };
+    NSCAssert([captionWords(echo,YES,&end,slip) isEqual:@"See soon."],@"Drop only what matches the call");
 }
 
 static void testScroll(void) {
@@ -208,7 +212,7 @@ static void testReviewExit(void) {
 
 static void testFastSpeech(void) {
     testPhrases();
-    testTurns();
+    testEchoWords();
     testScroll();
     gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0);
     gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0);
@@ -321,24 +325,24 @@ static void testPopoverMotion(void) {
 static void testReader(void) {
     updateReader(YES,3);
     NSCAssert(gc_reader_open(), @"Opening requests the session");
-    [reader setRow:0 original:@"Could we move the meeting to Thursday?" translated:@""];
-    [reader setRow:1 original:@"I have another call." translated:@"יש לי שיחה נוספת."];
-    [reader setRow:2 original:@"On Wednesday morning." translated:@"ביום רביעי בבוקר."];
-    [reader setRow:0 original:@"Could we move the meeting to Thursday?" translated:@"נוכל להעביר את הפגישה ליום חמישי?"];
+    [reader setRow:0 speaker:0 original:@"Could we move the meeting to Thursday?" translated:@""];
+    [reader setRow:1 speaker:0 original:@"I have another call." translated:@"יש לי שיחה נוספת."];
+    [reader setRow:2 speaker:0 original:@"On Wednesday morning." translated:@"ביום רביעי בבוקר."];
+    [reader setRow:0 speaker:0 original:@"Could we move the meeting to Thursday?" translated:@"נוכל להעביר את הפגישה ליום חמישי?"];
     NSCAssert([reader.text.string containsString:@"חמישי?\nI have another call."],@"Late translation fills the correct row");
     NSCAssert(!gc_reader_open(),@"Already following");
     snap(reader.window.contentView,@"build/reader.png");
     [reader toggleFollow:nil];
     NSString *snapshot = reader.text.string.copy;
-    [reader setRow:1 original:@"I have another call." translated:@"תיקון"];
-    [reader setRow:3 original:@"Next" translated:@""];
+    [reader setRow:1 speaker:0 original:@"I have another call." translated:@"תיקון"];
+    [reader setRow:3 speaker:0 original:@"Next" translated:@""];
     updateReader(YES,4);
     NSCAssert([reader.text.string isEqual:snapshot] && [reader.status.stringValue containsString:@"1 new"], @"Pause keeps a stable snapshot");
     [reader toggleFollow:nil];
     NSCAssert([events.lastObject[0] integerValue] == ReadTranscript, @"Return to live requests current rows");
     NSCAssert(gc_reader_open() && !reader.paused && !reader.text.string.length,@"Ready for fresh snapshot");
     for (NSUInteger i = 0; i < 30; i++)
-        [reader setRow:i original:@"Testing with a longer conversation." translated:@"בדיקת שיחה ארוכה יותר."];
+        [reader setRow:i speaker:0 original:@"Testing with a longer conversation." translated:@"בדיקת שיחה ארוכה יותר."];
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
     NSCAssert(NSMinY(reader.scroll.documentVisibleRect) > 0,@"Reader follows the latest line");
     [reader.scroll.contentView scrollToPoint:NSZeroPoint];
@@ -346,8 +350,24 @@ static void testReader(void) {
     updateReader(NO,31);
     NSCAssert([reader.follow.title isEqual:@"Show latest"],@"Can still catch up after stopping");
     snap(reader.window.contentView,@"build/paused.png");
+    // Name each turn once, including when a late translation replaces its row.
+    updateReader(YES,0);
     gc_reader_reset();
-    NSCAssert(!reader.text.string.length && !reader.offsets.count && !reader.paused,@"Clearing removes reader contents");
+    [reader setRow:0 speaker:1 original:@"Thanks for joining." translated:@"תודה שהצטרפת."];
+    [reader setRow:1 speaker:1 original:@"Can you finish the design by Thursday?" translated:@""];
+    [reader setRow:2 speaker:2 original:@"Yes, I will send it on Wednesday evening." translated:@"כן, אשלח את זה ביום רביעי בערב."];
+    [reader setRow:3 speaker:1 original:@"Great. Please invite Maya as well." translated:@"מעולה. תזמין גם את מאיה."];
+    [reader setRow:4 speaker:2 original:@"בסדר גמור." translated:@""];
+    [reader setRow:1 speaker:1 original:@"Can you finish the design by Thursday?" translated:@"אפשר לסיים את העיצוב עד יום חמישי?"];
+    updateReader(YES,5);
+    NSString *talk = reader.text.string;
+    NSCAssert([talk hasPrefix:@"Them\nThanks for joining."] && [talk containsString:@"חמישי?\nMe\nYes, I will"] &&
+              [talk componentsSeparatedByString:@"Them\n"].count == 3 && [talk componentsSeparatedByString:@"Me\n"].count == 3,@"%@",talk);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+    NSCAssert(NSMaxY(reader.scroll.documentVisibleRect) >= NSHeight(reader.text.bounds)-1,@"The latest line is in view");
+    snap(reader.window.contentView,@"build/reader-call.png");
+    gc_reader_reset();
+    NSCAssert(!reader.speakers.count && !reader.text.string.length && !reader.offsets.count && !reader.paused,@"Clearing removes reader contents");
     [reader.window performClose:nil];
     NSCAssert(reader.motion.closing,@"Reader exits with motion");
     settleMotion();
@@ -355,7 +375,7 @@ static void testReader(void) {
 }
 
 void gc_save_begin(uint64_t source);
-void gc_save_row(uint64_t index, uint64_t seen, bool waiting, const uint8_t *bytes, size_t len, const uint8_t *second, size_t n);
+void gc_save_row(uint64_t index, uint64_t speaker, uint64_t seen, bool waiting, const uint8_t *bytes, size_t len, const uint8_t *second, size_t n);
 static void testSavingRow(void) {
     NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSCAssert(!savingEnabled() && !controls.autosave.state,@"Saving is off until someone asks for it");
@@ -368,7 +388,7 @@ static void testSavingRow(void) {
     [controls toggleSaving:controls.autosave];
     NSCAssert(savingEnabled() && events.count == 1 && [events[0][0] integerValue] == AutoSave,@"Ask for the session so far");
     gc_save_begin(BothSources);
-    gc_save_row(0,gc_now(),false,UTF8(@"Hello."),UTF8(@""));
+    gc_save_row(0,1,gc_now(),false,UTF8(@"Hello."),UTF8(@""));
     NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saved to file"] && savedFile(),@"Show where the transcript is");
     updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|CanRewind);
     NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saving to file"],@"Live status");
@@ -378,7 +398,7 @@ static void testSavingRow(void) {
     // A file in place of the folder fails for any user, including root.
     [NSFileManager.defaultManager removeItemAtPath:root error:nil];
     [@"x" writeToFile:root atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    gc_save_row(1,gc_now(),false,UTF8(@"Lost folder."),UTF8(@""));
+    gc_save_row(1,2,gc_now(),false,UTF8(@"Lost folder."),UTF8(@""));
     NSCAssert(savingProblem().length && [controls.summary.stringValue hasSuffix:@"Not saved"] &&
               [controls.saveLabel.stringValue isEqual:@"Couldn’t save"],@"A failed write is visible while captions continue");
     snap(controls.view,@"build/saving-failed.png");

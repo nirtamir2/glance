@@ -7,9 +7,10 @@ void refreshSaving(void) { refreshes++; }
 static NSString *root;
 static uint64_t now(void) { return uptime()*1000; }
 
+static uint64_t side;
 static void row(uint64_t index, uint64_t seen, NSString *text, NSString *translation, BOOL waiting) {
     NSData *a = [text dataUsingEncoding:NSUTF8StringEncoding], *b = [translation dataUsingEncoding:NSUTF8StringEncoding];
-    gc_save_row(index,seen,waiting,a.bytes,a.length,b.bytes,b.length);
+    gc_save_row(index,side,seen,waiting,a.bytes,a.length,b.bytes,b.length);
 }
 static NSArray<NSString *> *names(void) {
     return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:savingFolder().path error:nil] sortedArrayUsingSelector:@selector(compare:)];
@@ -108,6 +109,32 @@ static void testLateTranslation(void) {
     NSCAssert([contents(savedFile()) hasSuffix:@"Quitting.\n\n"],@"Quitting keeps every completed line");
 }
 
+static void testSpeakers(void) {
+    folder(@"Speakers");
+    gc_save_begin(BothSources);
+    uint64_t at = now();
+    side = 1;
+    row(0,at,@"Can you finish by Thursday?",@"אפשר לסיים עד יום חמישי?",NO);
+    row(1,at+61000,@"We need it for the launch.",@"",NO);
+    side = 2;
+    row(2,at+61500,@"כן.",@"",NO);
+    row(3,at+61600,@"אשלח בערב.",@"",NO);
+    side = 1;
+    row(4,at+62000,@"Great.",@"",YES);
+    row(4,at+62000,@"Great.",@"מעולה.",NO);
+    NSString *text = contents(savedFile()), *later = stamp(lastDate,@"HH:mm");
+    NSCAssert([text containsString:@"**\n\nCan you finish by Thursday?  \nאפשר"] && count(text,@"**Them · ") == 2,@"%@",text);
+    NSString *minute = [NSString stringWithFormat:@"**%@** We need it",later], *mine = [NSString stringWithFormat:@"**Me · %@**\n\nכן.\n\nאשלח בערב.\n\n**Them",later];
+    NSCAssert([text containsString:minute] && [text containsString:mine],@"Name each turn once %@",text);
+    // A long silence starts another file, which names its first speaker.
+    row(5,at+20*60000,@"Hello again.",@"",NO);
+    NSCAssert(names().count == 2 && count(contents(savedFile()),@"**Them · ") == 1,@"%@",contents(savedFile()));
+    gc_save_begin(SystemSound);
+    side = 0;
+    row(0,now(),@"A video.",@"",NO);
+    NSCAssert(!count(contents(savedFile()),@"Them"),@"One input has no labels");
+}
+
 static void testFailure(void) {
     folder(@"Failure");
     gc_save_begin(SystemSound);
@@ -147,9 +174,10 @@ int main(void) {
         testEdits();
         testSwitch();
         testLateTranslation();
+        testSpeakers();
         testFailure();
         for (NSString *key in @[EnabledKey,FolderKey]) [defaults removeObjectForKey:key];
         [NSFileManager.defaultManager removeItemAtPath:root error:nil];
-        puts("Transcript files passed: format, splits, edits, switching, late translations, failures and recovery.");
+        puts("Transcript files passed: format, splits, edits, switching, late translations, speakers, failures and recovery.");
     }
 }

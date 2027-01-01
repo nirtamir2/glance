@@ -15,6 +15,7 @@ static const NSTimeInterval Quiet = 10 * 60;
 @interface SavedRow : NSObject
 @property NSDate *date;
 @property NSString *text, *translation;
+@property uint64_t speaker;
 @property BOOL waiting;
 @property NSTimeInterval deadline;
 @end
@@ -29,6 +30,7 @@ static AudioSource input;
 static NSURL *file;
 static NSDate *lastDate;
 static NSString *lastTime, *problem;
+static uint64_t lastSpeaker;
 static NSTimer *retry;
 
 static NSTimeInterval uptime(void) { return NSProcessInfo.processInfo.systemUptime; }
@@ -107,7 +109,10 @@ static BOOL append(SavedRow *row) {
 
     NSString *time = stamp(row.date,@"HH:mm");
     NSMutableString *text = fresh ? heading(row.date).mutableCopy : NSMutableString.string;
-    if (fresh || ![time isEqual:lastTime]) [text appendFormat:@"**%@** ",time];
+    // A name on its own line keeps Hebrew and Arabic words right to left.
+    if (row.speaker && (fresh || row.speaker != lastSpeaker))
+        [text appendFormat:@"**%@ · %@**\n\n",row.speaker == 2 ? @"Me" : @"Them",time];
+    else if (fresh || ![time isEqual:lastTime]) [text appendFormat:@"**%@** ",time];
     [text appendString:row.text];
     // Two spaces keep the pair on separate lines in every Markdown viewer.
     if (row.translation.length) [text appendFormat:@"  \n%@",row.translation];
@@ -133,6 +138,7 @@ static BOOL append(SavedRow *row) {
     }
     lastDate = row.date;
     lastTime = time;
+    lastSpeaker = row.speaker;
     problem = nil;
     return YES;
 }
@@ -206,7 +212,7 @@ void gc_save_begin(uint64_t source) {
     }
 }
 
-void gc_save_row(uint64_t index, uint64_t seen, bool waiting, const uint8_t *bytes, size_t len, const uint8_t *second, size_t n) {
+void gc_save_row(uint64_t index, uint64_t speaker, uint64_t seen, bool waiting, const uint8_t *bytes, size_t len, const uint8_t *second, size_t n) {
     @autoreleasepool {
         if (!savingEnabled()) {
             if (skipping) written = MAX(written,index+1);
@@ -225,6 +231,7 @@ void gc_save_row(uint64_t index, uint64_t seen, bool waiting, const uint8_t *byt
         } else row = queue[index-written];
         row.text = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
         row.translation = [[NSString alloc] initWithBytes:second length:n encoding:NSUTF8StringEncoding];
+        row.speaker = speaker;
         row.waiting = waiting;
         drain(NO);
     }

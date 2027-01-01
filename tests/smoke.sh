@@ -35,33 +35,38 @@ say -v Samantha -r 290 --file-format=WAVE --data-format=LEI16@16000 -o build/fas
 "$app" --smoke build/fast.wav en he | tee build/fast.txt
 grep -qi '^en.*thank you' build/fast.txt
 grep -q '^translation.*תודה' build/fast.txt
-# Both sides of a call: them on the left, you on the right a moment later,
-# with their voice leaking into your microphone.
-say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them.wav "Can we move the meeting to Thursday?"
-say -v Samantha -r 190 --file-format=WAVE --data-format=LEI16@16000 -o build/me.wav "Thursday is good for me. What time should I come?"
-say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them2.wav "Three in the afternoon."
+# Both sides of a call: them on the left, you on the right. You start before
+# they finish, and their voice leaks into your microphone a little later.
+say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them.wav "Thanks for joining. We need a little more time for the design. Can we move the meeting to Thursday?"
+say -v Samantha -r 190 --file-format=WAVE --data-format=LEI16@16000 -o build/me.wav "Yes, that is good for me. What time should I come?"
+say -v Samantha --file-format=WAVE --data-format=LEI16@16000 -o build/them2.wav "Three in the afternoon. Please invite Maya as well."
 python3 - <<'PY'
 import array, wave
 def read(name):
     with wave.open("build/"+name+".wav","rb") as f: return array.array("h",f.readframes(f.getnframes()))
 them, me, again = read("them"), read("me"), read("them2")
-gap = array.array("h",bytes(2*4000))
-silence = lambda a: array.array("h",bytes(2*len(a)))
-left = them + gap + silence(me) + gap + again + silence(gap*4)
-right = silence(them) + gap + me + gap + silence(again) + silence(gap*4)
+start = len(them)-8000
+back = start+len(me)+8000
+n = back+len(again)+24000
+left, right = [0]*n, [0]*n
+for i, x in enumerate(them): left[i] = x
+for i, x in enumerate(again): left[back+i] = x
+for i, x in enumerate(me): right[start+i] = x
+for i in range(1600,n): right[i] += left[i-1600]//6
 out = array.array("h")
 for x, y in zip(left,right):
     out.append(x)
-    out.append(max(-32768,min(32767,y+x//3)))
+    out.append(max(-32768,min(32767,y)))
 with wave.open("build/call.wav","wb") as f:
     f.setparams((2,2,16000,0,"NONE","not compressed"))
     f.writeframes(out.tobytes())
 PY
 "$app" --smoke build/call.wav en | tee build/call.txt
-awk '/Them: .*Thursday/ && !stage { stage=1 }
-     /Me: .*[Ww]hat time/ && stage==1 { stage=2 }
-     /Them: .*([Tt]hree|3)/ && stage==2 { stage=3 }
-     END { exit stage!=3 }' build/call.txt
+awk '/Them: .*Thursday/ { asked=1 }
+     /Me: .*[Ww]hat time/ { answered=1 }
+     /Them: .*Maya/ { ended=1 }
+     /Me: .*(design|Maya|afternoon)/ { echoed=1 }
+     END { exit !(asked && answered && ended && !echoed) }' build/call.txt
 if say -v '?' | grep '^Carmit ' >/dev/null; then
   say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/he.wav "אנחנו יכולים לשלוח את זה ביום שישי, אם הלקוח יאשר."
   "$app" --smoke build/he.wav he | tee build/he.txt

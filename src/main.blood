@@ -18,15 +18,15 @@ priv extern service Mac {
     fn quiet(position: u64, dual: bool) = "gc_quiet"
     fn start(lang: u64, audio: u64) = "gc_start"
     fn reader_open() -> bool = "gc_reader_open"
-    fn reader_row(index: u64, text: [u8], second: [u8]) = "gc_reader_row"
+    fn reader_row(index: u64, speaker: u64, text: [u8], second: [u8]) = "gc_reader_row"
     fn reader_reset() = "gc_reader_reset"
     fn save_begin(audio: u64) = "gc_save_begin"
-    fn save_row(index: u64, seen: u64, waiting: bool, text: [u8], second: [u8]) = "gc_save_row"
+    fn save_row(index: u64, speaker: u64, seen: u64, waiting: bool, text: [u8], second: [u8]) = "gc_save_row"
     fn stop() = "gc_stop"
     fn target() -> u64 = "gc_target"
     fn translating() -> bool = "gc_translating"
     fn prepare_translation() = "gc_prepare_translation"
-    fn request(text: [u8], id: u64, final_line: bool, source: u64) = "gc_request"
+    fn request(text: [u8], id: u64, final_line: bool, source: u64, live: bool) = "gc_request"
     fn now() -> u64 = "gc_now"
     fn export_text(text: [u8], save: bool) = "gc_export"
     fn alert(text: [u8]) = "gc_alert"
@@ -58,15 +58,15 @@ priv fn display(mut s: Session) needs { Mac } {
 }
 
 priv fn send_row(s: Session, i: u64) needs { Mac } {
-    let row = s.lines[i]
+    let row = completed(s, i)
     let he = if row.shown == row.text { row.translation.clone() } else { "" }
-    Mac.reader_row(i, row.text, he)
+    Mac.reader_row(i, speaker(s, i), row.text, he)
 }
 
 priv fn save_row(s: Session, i: u64) needs { Mac } {
-    let row = s.lines[i]
+    let row = completed(s, i)
     let he = if row.shown == row.text { row.translation.clone() } else { "" }
-    Mac.save_row(i, row.seen, awaiting_translation(s, i), row.text, he)
+    Mac.save_row(i, speaker(s, i), row.seen, awaiting_translation(s, row), row.text, he)
 }
 
 // UI commands and worker responses have a single owner on the main thread.
@@ -106,7 +106,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
                 let text = live_text(s.lines[i], now)
                 let complete = i < s.committed || i + 1 < s.lines.len()
                 let job = request_line(mut s, i, text, complete, now)
-                Mac.request(job.text, job.id, job.complete, job.source)
+                Mac.request(job.text, job.id, job.complete, job.source, true)
             }
         }
         display(mut s)
@@ -120,20 +120,32 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.reader_reset()
         Mac.hide()
     } else if (e.kind == 9 || e.kind == 10 || e.kind == 24) && s.listening {
-        let before = s.committed
+        let before = s.rows.len()
         let jobs = ingest(mut s, payload(), e.arg, e.kind != 9, e.kind == 24, Mac.now())
-        for i in before..s.committed {
+        for i in before..s.rows.len() {
             send_row(s, i)
             save_row(s, i)
         }
-        for job in jobs { Mac.request(job.text, job.id, job.complete, job.source) }
+        for job in jobs { Mac.request(job.text, job.id, job.complete, job.source, true) }
         if !s.reviewing && e.kind != 24 { display(mut s) }
         if s.replying { Mac.converse(reply_context(s), reply_start(s), reply_due(s), false) }
+    } else if e.kind == 28 && s.listening {
+        let before = s.rows.len()
+        let jobs = remember(mut s, payload(), e.arg, Mac.now())
+        for i in before..s.rows.len() {
+            send_row(s, i)
+            save_row(s, i)
+        }
+        for job in jobs { Mac.request(job.text, job.id, job.complete, job.source, false) }
+        if s.replying { Mac.converse(reply_context(s), reply_start(s), reply_due(s), false) }
     } else if e.kind == 11 {
-        let row = translated(mut s, e.arg, payload())
-        if row > 0 && row <= s.committed {
-            send_row(s, row - 1)
-            save_row(s, row - 1)
+        let result = payload()
+        let row = translated(mut s, e.arg, result)
+        let done = if row == 0 { translated_mine(mut s, e.arg, result) }
+            else if row <= s.committed { s.lines[row - 1].row + 1 } else { 0 }
+        if done > 0 {
+            send_row(s, done - 1)
+            save_row(s, done - 1)
         }
         let live_update = s.visible && !s.reviewing && row > s.cursor
         let held_update = s.reviewing && (row == s.cursor + 1 || s.held.id == e.arg)
@@ -145,7 +157,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
     } else if e.kind == 26 && s.listening && !s.stopping {
         if e.arg == 1 { start_replies(mut s) } else { s.replying = false }
         display(mut s)
-        if s.replying { Mac.converse(reply_context(s), reply_start(s), !s.lines.is_empty(), true) }
+        if s.replying { Mac.converse(reply_context(s), reply_start(s), talk_length(s) > 0, true) }
     } else if e.kind == 25 && s.listening && !s.stopping && s.scroll_review {
         leave_review(mut s, e.arg)
         display(mut s)
@@ -178,13 +190,13 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         let previous = s.held.id
         navigate(mut s, e.kind, e.arg == 1, Mac.now())
         display(mut s)
-        if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true, s.held.source) }
+        if s.held.id != 0 && s.held.id != previous { Mac.request(s.held.text, s.held.id, true, s.held.source, true) }
     } else if e.kind == 19 && !s.listening && !s.starting && !s.stopping && e.arg <= 2 {
         s.audio = e.arg
     } else if e.kind == 20 && Mac.reader_open() {
-        for i in 0..s.committed { send_row(s, i) }
+        for i in 0..s.rows.len() { send_row(s, i) }
     } else if e.kind == 27 {
-        for i in 0..s.committed { save_row(s, i) }
+        for i in 0..s.rows.len() { save_row(s, i) }
     }
 }
 
@@ -193,7 +205,7 @@ pub fn main() {
         let prefs = Mac.open()
         let s = Session { position: prefs % 10, language: prefs / 10, translate: Mac.translating(), target: Mac.target() }
         while true {
-            Mac.status(s.listening, s.starting, s.stopping, s.position, s.language, s.translate, s.committed, s.audio, review_state(s))
+            Mac.status(s.listening, s.starting, s.stopping, s.position, s.language, s.translate, s.rows.len(), s.audio, review_state(s))
             let e = Mac.next()
             if e.kind == 0 { break }
             handle(mut s, e)

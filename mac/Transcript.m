@@ -10,7 +10,7 @@
 @property NSTextView *text;
 @property NSTextField *status;
 @property NSButton *follow;
-@property NSMutableArray<NSNumber *> *offsets;
+@property NSMutableArray<NSNumber *> *offsets, *speakers;
 @property PanelMotion *motion;
 @property BOOL paused, listening, pendingScroll;
 @property CGFloat lastOrigin;
@@ -75,6 +75,7 @@
     _follow.autoresizingMask = NSViewMinXMargin;
     [content addSubview:_follow];
     _offsets = NSMutableArray.array;
+    _speakers = NSMutableArray.array;
     // Wheel, trackpad, scrollbar and keyboard navigation all move the clip view.
     _scroll.contentView.postsBoundsChangedNotifications = YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrolled:)
@@ -105,6 +106,7 @@
     _lastOrigin = 0;
     _text.string = @"";
     [_offsets removeAllObjects];
+    [_speakers removeAllObjects];
     _paused = NO;
     [self refresh];
 }
@@ -130,13 +132,24 @@
     [self clear];
 }
 
-- (void)setRow:(NSUInteger)index original:(NSString *)original translated:(NSString *)hebrew {
+- (void)setRow:(NSUInteger)index speaker:(NSUInteger)speaker original:(NSString *)original translated:(NSString *)hebrew {
     if (_paused || index > _offsets.count) return;
     NSTextStorage *store = _text.textStorage;
     NSMutableAttributedString *pair = NSMutableAttributedString.new;
+    // Name a turn once, above its first line and on the side it starts from.
+    BOOL turn = speaker && (!index || _speakers[index-1].unsignedIntegerValue != speaker);
+    if (turn) {
+        NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
+        style.alignment = rightToLeft(original) ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        style.paragraphSpacing = 3;
+        [pair appendAttributedString:[[NSAttributedString alloc] initWithString:speaker == 2 ? @"Me\n" : @"Them\n"
+            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+                         NSForegroundColorAttributeName:NSColor.secondaryLabelColor,NSParagraphStyleAttributeName:style}]];
+    }
+    NSUInteger named = pair.length;
     for (NSString *line in @[original,hebrew]) {
         if (!line.length) continue;
-        BOOL secondary = pair.length > 0;
+        BOOL secondary = pair.length > named;
         NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
         style.alignment = NSTextAlignmentNatural;
         style.paragraphSpacing = secondary || !hebrew.length ? 15 : 4;
@@ -146,7 +159,10 @@
             attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:secondary ? 16 : 18 weight:NSFontWeightMedium],
                          NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style}]];
     }
-    if (index == _offsets.count) [_offsets addObject:@(store.length)];
+    if (index == _offsets.count) {
+        [_offsets addObject:@(store.length)];
+        [_speakers addObject:@(speaker)];
+    }
     NSUInteger start = _offsets[index].unsignedIntegerValue;
     NSUInteger end = index+1 < _offsets.count ? _offsets[index+1].unsignedIntegerValue : store.length;
     [store replaceCharactersInRange:NSMakeRange(start,end-start) withAttributedString:pair];
@@ -156,7 +172,11 @@
     _pendingScroll = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         self.pendingScroll = NO;
-        if (!self.paused) [self.text scrollRangeToVisible:NSMakeRange(self.text.string.length,0)];
+        if (self.paused) return;
+        // Measure the new line first. Otherwise a transcript that has only
+        // just outgrown the window stays at the top.
+        [self.text layoutSubtreeIfNeeded];
+        [self.text scrollPoint:NSMakePoint(0,NSHeight(self.text.bounds))];
     });
 }
 @end
@@ -188,10 +208,10 @@ bool gc_reader_open(void) {
 }
 
 void gc_reader_reset(void) { @autoreleasepool { [reader clear]; } }
-void gc_reader_row(uint64_t index,const uint8_t *bytes,size_t len,const uint8_t *second,size_t n) {
+void gc_reader_row(uint64_t index,uint64_t speaker,const uint8_t *bytes,size_t len,const uint8_t *second,size_t n) {
     @autoreleasepool {
         if (!reader.window.visible || reader.paused || reader.motion.closing) return;
-        [reader setRow:index original:[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding]
+        [reader setRow:index speaker:speaker original:[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding]
             translated:[[NSString alloc] initWithBytes:second length:n encoding:NSUTF8StringEncoding]];
     }
 }

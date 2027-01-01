@@ -14,19 +14,28 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 1. Download [**Glance.dmg**](https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg), open it and drag Glance to Applications. Or install with Homebrew: `brew install --cask nirtamir2/tap/glance`. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. A zip is also on the [latest release](https://github.com/nirtamir2/glance/releases/latest) page. You can also build from source below.
 2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
 3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
-   In the row below **Start captions**, choose **System audio** for apps and calls, **Microphone** for your Mac’s default input, or **System + mic** for both sides of a call. Stop captions before switching sources. When you use both, headphones help prevent echo and both voices share one transcript without speaker labels.
+   In the row below **Start captions**, choose **System audio** for apps and calls, **Microphone** for your Mac’s default input, or **System + mic** for both sides of a call. Stop captions before switching sources. With both, the live caption follows the other side and the transcript names each turn **Them** or **Me**. See [Both sides of a call](#both-sides-of-a-call).
 4. Press **⌥⌘G** or choose **Start captions**. Allow access to your selected sources when macOS asks.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
 6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session, or turn on [Save to files](#save-to-files) to keep each conversation automatically. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
 
 If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If your input device changes, start captions again. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
+### Both sides of a call
+
+With **System + mic**, Glance listens to your Mac’s audio and your microphone separately, so a sentence isn’t lost when you both talk at once.
+
+- The live caption shows only the other side. Your completed words go to the transcript, its copies and saved files, and suggested replies.
+- **Them** is everything your Mac plays, even when several people are on the call. **Me** is everything your microphone hears, including other people in the room.
+- Both sides use the spoken language you chose. **Auto** picks English or Hebrew for each side on its own.
+- Headphones work best. Without them your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear under **Me** too, and your words can be lost if you talk over loud speakers.
+
 ### Save to files
 
 Turn on **Save to files** in the menu bar to keep a Markdown file for each conversation. It is off by default. Files go to `Documents/Glance` unless you click the folder name and choose **Choose Folder…**. An Obsidian vault works well. macOS may ask for access to the folder.
 
 - Each file is named after its start time, such as `2027-01-01 14.05.md`. A new file begins when you start captions, or when someone speaks after more than ten minutes of silence.
-- Each completed caption is added as you go, with its translation and a time for every new minute. Drafts are never saved. A caption can wait up to 20 seconds for its translation.
+- Each completed caption is added as you go, with its translation and a time for every new minute. Conversations recorded with **System + mic** name each turn. Drafts are never saved. A caption can wait up to 20 seconds for its translation.
 - Glance only adds to the end of a file, so you can type notes in it during a call.
 - Turning this on during a session includes the captions already in it. Anything said after you turn it off stays out of the file, even if you turn it on again.
 - If a file can’t be written, the menu shows **Couldn’t save**. Captions continue and Glance keeps trying. When you stop, you can use **Save…** to keep a copy.
@@ -85,7 +94,7 @@ Replies stay on until you click the arrow or press **⌥⌘A** again. Captions k
 
 Click the mint reply to copy it. A checkmark briefly replaces the arrow. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Suggestions are text only. They never speak, send a message or become part of your transcript.
 
-With **System + mic**, Glance compares the two inputs to tell the other side from you, and never answers your own words. It can mislabel people who talk at the same time. With **Microphone** alone it can't tell who is speaking.
+With **System + mic**, Glance knows which words are yours and never answers them. With **Microphone** alone it can't tell who is speaking.
 
 Copilot is off by default. Glance uses your existing **Codex**, **Claude Code**, **Cursor** or **OpenCode** CLI sign-in. You can also choose a local chat model installed in **Ollama**. Glance reads model lists from the providers and available T3 Code caches. Credentials stay with each CLI.
 

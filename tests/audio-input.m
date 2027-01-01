@@ -1,8 +1,8 @@
 // Exercise both native paths without opening a microphone or a system tap.
 #import "Audio.m"
-#import "Speakers.m"
+#import "Echo.m"
 
-static NSMutableData *received;
+static NSUInteger opened, finished;
 static Action event;
 void post(Action action, uint64_t arg, NSString *text) {
     NSCAssert(NSThread.isMainThread && !event, @"Unexpected extra audio event");
@@ -32,6 +32,7 @@ static void expectEvent(Action expected) {
 
 static void testStartup(void) {
     for (AudioSource source=SystemSound; source<=BothSources; source++) {
+        opened = finished = 0;
         TestSound *sound = TestSound.new;
         [sound begin:0 source:source];
         NSCAssert((sound.permissionReply != nil) == (source != SystemSound),@"Request access only for mic modes");
@@ -42,8 +43,10 @@ static void testStartup(void) {
         expectEvent(AudioReady);
         NSCAssert(sound.openedSystem == (source != Microphone) && sound.openedMic == (source != SystemSound),
                   @"Connect only the chosen inputs for %@",sourceName(source));
+        NSCAssert(opened == (source == BothSources ? 2 : 1),@"One recognizer for each side");
         [sound end:nil];
         expectEvent(Stopped);
+        NSCAssert(finished == opened,@"Both sides finish before captions stop");
     }
     for (int cancel=0; cancel<=1; ++cancel) {
         TestSound *sound = TestSound.new;
@@ -60,14 +63,28 @@ static void testStartup(void) {
     NSCAssert(!invalid.permissionReply && !invalid.openedSystem && !invalid.openedMic,@"Invalid input cannot start capture");
 }
 
+@interface Recognizer ()
+@property NSMutableData *received;
+@end
 @implementation Recognizer
+- (instancetype)init {
+    if ((self = [super init])) _received = NSMutableData.data;
+    return self;
+}
 - (instancetype)initWithLanguage:(NSUInteger)language output:(void (^)(BOOL, NSUInteger, NSString *))output {
-    return [super init];
+    opened++;
+    return [self init];
+}
+- (instancetype)initSharing:(Recognizer *)other output:(void (^)(BOOL, NSUInteger, NSString *))output {
+    NSCAssert(other,@"Load the models first");
+    opened++;
+    return [self init];
 }
 - (void)feed:(const float *)samples count:(NSUInteger)count {
-    [received appendBytes:samples length:count*sizeof(float)];
+    [_received appendBytes:samples length:count*sizeof(float)];
 }
-- (void)finish {}
+- (void)feed:(const float *)mic over:(const float *)call count:(NSUInteger)count { [self feed:mic count:count]; }
+- (void)finish { finished++; }
 @end
 
 static void supply(AudioFeed *feed, unsigned n, float value) {
@@ -80,55 +97,132 @@ static void supply(AudioFeed *feed, unsigned n, float value) {
     NSCAssert(!error,@"Resampling failed: %@",error);
 }
 
+static void expectLevel(Recognizer *side, NSUInteger from, NSUInteger to, float level) {
+    const float *out = side.received.bytes;
+    for (NSUInteger i = from; i < to; i++) NSCAssert(fabsf(out[i]-level) < .012,@"Sample %lu is %f, not %f",(unsigned long)i,out[i],level);
+}
+
+static void testRouting(void) {
+    dispatch_queue_t lane = dispatch_queue_create("test",DISPATCH_QUEUE_SERIAL);
+    for (AudioSource source=SystemSound; source<=BothSources; source++) {
+        AudioFeed *system = source == Microphone ? nil : [[AudioFeed alloc] initWithRate:48000];
+        AudioFeed *mic = source == SystemSound ? nil : [[AudioFeed alloc] initWithRate:44100];
+        Recognizer *main = Recognizer.new, *own = source == BothSources ? Recognizer.new : nil;
+        // Three seconds also exercises wraparound in both input rings.
+        for (int i = 0; i < 300; ++i) {
+            if (system) supply(system,480,.12);
+            if (mic && i%10 == 9) supply(mic,4410,.31);
+            deliver(system,mic,main,own,lane,NO);
+        }
+        deliver(system,mic,main,own,lane,YES);
+        dispatch_sync(lane,^{});
+        NSUInteger n = main.received.length/sizeof(float);
+        NSCAssert(n > 47800 && n <= 48000,@"Input duration changed for %@ (%lu samples)",sourceName(source),(unsigned long)n);
+        expectLevel(main,500,n-500,source == Microphone ? .31 : .12);
+        if (own) {
+            NSCAssert(own.received.length == main.received.length,@"Both sides share one clock");
+            expectLevel(own,500,n-500,.31);
+        }
+        NSCAssert(!system.pending.length && !mic.pending.length,@"Stop must flush both tails");
+    }
+    AudioFeed *a = [[AudioFeed alloc] initWithRate:16000], *b = [[AudioFeed alloc] initWithRate:16000];
+    Recognizer *theirs = Recognizer.new, *yours = Recognizer.new;
+    supply(a,3200,.8);
+    deliver(a,b,theirs,yours,lane,NO);
+    dispatch_sync(lane,^{});
+    NSCAssert(theirs.received.length == 1600*sizeof(float) && yours.received.length == theirs.received.length,
+              @"A silent partner cannot block the other input");
+    expectLevel(yours,0,1600,0);
+    supply(b,1600,.8);
+    deliver(a,b,theirs,yours,lane,YES);
+    dispatch_sync(lane,^{});
+    expectLevel(theirs,1650,3100,.8);
+    expectLevel(yours,1650,3100,.8);
+}
+
+// Noise with the rhythm of speech: words of random loudness with short gaps.
+static NSData *talk(unsigned seed, double seconds, float level) {
+    srand48(seed);
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)(seconds*16000)*sizeof(float)];
+    float *out = data.mutableBytes;
+    for (NSUInteger i = 0, n = data.length/sizeof(float); i < n;) {
+        NSUInteger word = 2400+drand48()*4800, gap = 400+drand48()*3200;
+        float loud = level*(.2+.8*drand48());
+        for (NSUInteger k = 0; k < word && i < n; k++) out[i++] = loud*sin(M_PI*k/word)*(2*drand48()-1);
+        i += gap;
+    }
+    return data;
+}
+
+// The microphone hears the call a little later and quieter, over its own noise.
+static EchoTrack *hear(NSData *call, NSData *voice, float leak, NSUInteger delay, NSMutableData *kept) {
+    NSUInteger n = call.length/sizeof(float);
+    const float *x = call.bytes, *y = voice.bytes;
+    NSMutableData *mic = [NSMutableData dataWithLength:call.length];
+    float *out = mic.mutableBytes;
+    for (NSUInteger i = 0; i < n; i++) out[i] = (i >= delay ? x[i-delay]*leak : 0) + (i < voice.length/sizeof(float) ? y[i] : 0) + .001*(2*drand48()-1);
+    EchoTrack *track = EchoTrack.new;
+    for (NSUInteger i = 0; i < n; i += 700) [kept appendData:[track hear:out+i over:x+i count:MIN(700,n-i)]];
+    [kept appendData:track.rest];
+    return track;
+}
+
+static double echoed(EchoTrack *track, double from, double to) {
+    NSUInteger hits = 0, words = 0;
+    for (double at = from; at+.3 <= to; at += .3, words++) hits += [track echoFrom:at*16000 to:(at+.3)*16000];
+    return (double)hits/words;
+}
+
+static float level(NSData *sound, double from, double to) {
+    const float *x = sound.bytes;
+    double sum = 0;
+    for (NSUInteger i = from*16000; i < to*16000; i++) sum += x[i]*x[i];
+    return sqrt(sum/((to-from)*16000));
+}
+
+static void testEcho(void) {
+    NSMutableData *call = talk(1,20,.3).mutableCopy;
+    NSData *silence = [NSMutableData dataWithLength:call.length];
+    for (NSNumber *leak in @[@1,@.3,@.08]) for (NSNumber *delay in @[@480,@2400,@6400]) {
+        NSMutableData *kept = NSMutableData.data;
+        NSCAssert(echoed(hear(call,silence,leak.floatValue,delay.unsignedIntegerValue,kept),0,20) > .9,@"Echo at %@ after %@ samples",leak,delay);
+        NSCAssert(kept.length == call.length,@"Every sample keeps its place");
+        NSCAssert(level(kept,10,20) < .2*leak.floatValue*level(call,10,20),@"Recognize %f of an echo at %@",level(kept,10,20),leak);
+    }
+    // Headphones: talking over the call for its whole length loses nothing.
+    for (unsigned seed = 2; seed < 30; seed++) {
+        NSData *voice = talk(seed,20,.3);
+        NSMutableData *kept = NSMutableData.data;
+        NSCAssert(echoed(hear(call,voice,0,0,kept),0,20) == 0,@"Your words are not an echo (%u)",seed);
+        NSCAssert(level(kept,0,20) >= .99*level(voice,0,20),@"Nothing is silenced (%u)",seed);
+    }
+    // Speakers: you talk over the call from 8 s, louder than its echo.
+    for (unsigned seed = 300; seed < 320; seed++) {
+        NSMutableData *voice = [NSMutableData dataWithLength:8*16000*sizeof(float)], *kept = NSMutableData.data;
+        [voice appendData:talk(seed,12,.3)];
+        hear(call,voice,.1,1600,kept);
+        NSCAssert(level(kept,5,8) < .2*.1*level(call,5,8),@"Silence the echo before you talk (%u)",seed);
+        NSCAssert(level(kept,8,20) > .95*level(voice,8,20),@"Keep your voice over the echo (%u)",seed);
+    }
+    // Speakers: the call stops at 12 s, then you answer.
+    NSMutableData *answer = [NSMutableData dataWithLength:(NSUInteger)(12.6*16000)*sizeof(float)];
+    [answer appendData:talk(40,7,.2)];
+    memset((float *)call.mutableBytes+12*16000,0,8*16000*sizeof(float));
+    EchoTrack *track = hear(call,answer,.4,1600,nil);
+    NSCAssert(echoed(track,0,12) > .9 && echoed(track,12.6,19.5) == 0,@"Keep the answer, drop the echo");
+    NSCAssert(![track echoFrom:400*16000 to:401*16000] && ![track echoFrom:5 to:5],@"Nothing heard there");
+    // Two short openings can match by chance, but hardly ever.
+    NSUInteger lost = 0;
+    for (unsigned seed = 50; seed < 250; seed++)
+        lost += echoed(hear(talk(seed,2.5,.3),talk(seed+1000,2.5,.3),0,0,nil),0,2.4) > 0;
+    NSCAssert(lost <= 1,@"Lost your words in %lu of 200 openings",(unsigned long)lost);
+}
+
 int main(void) {
     @autoreleasepool {
         testStartup();
-        received = NSMutableData.data;
-        Recognizer *decoder = Recognizer.new;
-        for (AudioSource source=SystemSound; source<=BothSources; source++) {
-            AudioFeed *system = source == Microphone ? nil : [[AudioFeed alloc] initWithRate:48000];
-            AudioFeed *mic = source == SystemSound ? nil : [[AudioFeed alloc] initWithRate:44100];
-            received.length = 0;
-            // Three seconds also exercises wraparound in both input rings.
-            for (int i = 0; i < 300; ++i) {
-                if (system) supply(system,480,.12);
-                if (mic && i%10 == 9) supply(mic,4410,.31);
-                deliver(system,mic,decoder,NO);
-            }
-            deliver(system,mic,decoder,YES);
-            NSUInteger n = received.length/sizeof(float);
-            NSCAssert(n > 47800 && n <= 48000,@"Input duration changed for %@ (%lu samples)",sourceName(source),(unsigned long)n);
-            const float *out = received.bytes;
-            float expected = source == SystemSound ? .12 : source == Microphone ? .31 : .43;
-            for (NSUInteger i = 500; i < n-500; i++)
-                NSCAssert(fabsf(out[i]-expected)<.012,@"Unexpected sample for %@ at %lu",sourceName(source),(unsigned long)i);
-            NSCAssert(!system.pending.length && !mic.pending.length,@"Stop must flush both tails");
-        }
-        AudioFeed *a = [[AudioFeed alloc] initWithRate:16000];
-        AudioFeed *b = [[AudioFeed alloc] initWithRate:16000];
-        received.length = 0;
-        supply(a,3200,.8);
-        deliver(a,b,decoder,NO);
-        NSCAssert(received.length == 1600*sizeof(float),@"Silent partner cannot block the other input");
-        supply(b,1600,.8);
-        deliver(a,b,decoder,YES);
-        NSCAssert(((const float *)received.bytes)[1700] == 1.0f,@"Summed samples must not exceed full scale");
-        // Track levels on the same clock the recognizer hears: their turn with
-        // some echo in the mic, then yours over line noise, then silence.
-        decoder.speakers = SpeakerTrack.new;
-        AudioFeed *theirs = [[AudioFeed alloc] initWithRate:48000], *yours = [[AudioFeed alloc] initWithRate:44100];
-        for (int i = 0; i < 300; i++) {
-            supply(theirs,480,i < 100 ? .1 : i < 200 ? .004 : 0);
-            supply(yours,441,i < 100 ? .06 : i < 200 ? .1 : 0);
-            deliver(theirs,yours,decoder,NO);
-        }
-        deliver(theirs,yours,decoder,YES);
-        NSCAssert([decoder.speakers from:3200 to:9600] == OtherSpeaker,@"Echo in the mic is still the other side");
-        NSCAssert([decoder.speakers from:19200 to:25600] == OwnSpeaker,@"Line noise doesn't claim your voice");
-        NSCAssert([decoder.speakers from:36800 to:43200] == UnknownSpeaker && [decoder.speakers from:90000 to:99999] == UnknownSpeaker,
-                  @"Silence and the future have no speaker");
-        for (int i = 0; i < 125; i++) [decoder.speakers addSystem:NULL count:0 mic:NULL count:0 total:16000];
-        NSCAssert([decoder.speakers from:3200 to:9600] == UnknownSpeaker,@"Overwritten audio can't name a speaker");
-        puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz mixing and stop.");
+        testRouting();
+        testEcho();
+        puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz clocks, echo and stop.");
     }
 }

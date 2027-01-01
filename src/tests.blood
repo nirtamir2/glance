@@ -48,16 +48,16 @@ test "reader receives only committed rows, even when translations arrive out of 
 test "a saved line waits only for its own translation" {
     let s = Session {}
     assert feed(mut s, "We should check the time.", 0, true, 1000) == "We should check the time."
-    assert awaiting_translation(s, 0)
+    assert awaiting_translation(s, s.lines[0])
     assert feed(mut s, "כבר מאוחר", 1, true, 2000) == ""
-    assert !awaiting_translation(s, 1)
+    assert !awaiting_translation(s, s.lines[1])
     assert translated(mut s, s.lines[0].id, "כדאי לבדוק מה השעה.") == 1
-    assert !awaiting_translation(s, 0)
+    assert !awaiting_translation(s, s.lines[0])
     s.translate = false
     assert feed(mut s, "Let's go.", 0, true, 3000) == ""
-    assert !awaiting_translation(s, 2)
+    assert !awaiting_translation(s, s.lines[2])
     s.translate = true
-    assert !awaiting_translation(s, 2)
+    assert !awaiting_translation(s, s.lines[2])
 }
 
 test "Hebrew speech and disabled translation bypass OPUS" {

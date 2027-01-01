@@ -1,10 +1,9 @@
 namespace glance
 
 test "replies start with the phrase on screen and four before it, then follow the call" {
-    let s = Session { lines: [
-        Line { text: "old" }, Line { text: "one" }, Line { text: "two" },
-        Line { text: "three" }, Line { text: "four" }, Line { text: "question?" }
-    ], committed: 6, cursor: 5, listening: true }
+    let s = Session { listening: true, translate: false }
+    let _ = ingest(mut s, "old\none\ntwo\nthree\nfour\nquestion?", 0, true, false, 10)
+    s.cursor = 5
     start_replies(mut s)
     assert s.replying && s.visible && s.cursor == 5
     assert reply_start(s) == 1
@@ -23,15 +22,31 @@ test "replies can start before anyone speaks" {
 }
 
 test "both inputs label each side and your own words never ask for an answer" {
-    let s = Session { listening: true, audio: 2, translate: false }
+    let s = Session { starting: true, audio: 2, translate: false }
+    ready(mut s)
     start_replies(mut s)
-    let _ = ingest(mut s, "1\tWhat time works?\n2\tLet me check.", 0, true, false, 10)
-    assert s.lines[0].text == "What time works?" && s.lines[1].text == "Let me check."
-    assert transcript(s) == "What time works?\n\nLet me check.\n"
-    assert reply_context(s) == "Them: What time works?\nMe: Let me check."
-    assert !reply_due(s)
-    let _ = ingest(mut s, "1\tSure.", 0, true, false, 20)
+    let _ = ingest(mut s, "What time works?", 0, true, false, 10)
     assert reply_due(s)
+    let _ = remember(mut s, "Let me check.", 0, 15)
+    assert !reply_due(s)
+    assert reply_context(s) == "Them: What time works?\nMe: Let me check."
+    let _ = ingest(mut s, "Sure, take", 0, false, false, 20)
+    assert reply_due(s)
+    assert reply_context(s) == "Them: What time works?\nMe: Let me check.\nThem: Sure, take"
+}
+
+test "replies reach back over your own words as well" {
+    let s = Session { starting: true, audio: 2, translate: false }
+    ready(mut s)
+    for i in 0..3 {
+        let _ = ingest(mut s, "Question?", 0, true, false, i)
+        let _ = remember(mut s, "Answer.", 0, i)
+    }
+    let _ = ingest(mut s, "And now", 0, false, false, 9)
+    s.cursor = 3
+    start_replies(mut s)
+    assert reply_start(s) == 2
+    assert reply_context(s) == "Them: Question?\nMe: Answer.\nThem: Question?\nMe: Answer.\nThem: And now"
 }
 
 test "the microphone alone can't tell who is speaking" {

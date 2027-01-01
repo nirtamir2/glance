@@ -1,13 +1,13 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
-#import "Speakers.h"
+#import "Echo.h"
 
 // Event kinds mirror src/main.blood. Only this bridge crosses the Blood ABI.
 typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, InputSource, ReadTranscript, PreviousCaption, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired, SuggestReply, AutoSave
+    ReviewExpired, SuggestReply, AutoSave, OwnWords
 };
 typedef NS_ENUM(uint64_t, AudioSource) { SystemSound, Microphone, BothSources };
 static inline NSString *sourceName(AudioSource source) {
@@ -24,11 +24,14 @@ void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 
 @interface Recognizer : NSObject
-// Set only when both inputs are on. The mix is recognized, the track tells turns apart.
-@property SpeakerTrack *speakers;
 - (instancetype)initWithLanguage:(NSUInteger)language
                          output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
+// Recognize your side of a call in the same language with the same loaded
+// models. Feed it over the call's audio, so an echo isn't saved as your words.
+- (instancetype)initSharing:(Recognizer *)other
+                     output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
 - (void)feed:(const float *)pcm count:(NSUInteger)count;
+- (void)feed:(const float *)mic over:(const float *)call count:(NSUInteger)count;
 - (void)finish;
 @end
 
@@ -41,3 +44,4 @@ void showControls(NSButton *anchor);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, AudioSource source, ReviewState review);
 void updateReader(BOOL live, NSUInteger count);
+BOOL rightToLeft(NSString *text);

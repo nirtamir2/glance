@@ -80,11 +80,12 @@ void translateReply(NSString *text, NSString *source, NSString *target, void (^d
     });
 }
 
-void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
+// Only the live caption may cancel an older draft. Your own lines wait their turn.
+void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source, bool live) {
     @autoreleasepool {
         NSString *input = [[NSString alloc] initWithBytes:bytes length:bytesLen encoding:NSUTF8StringEncoding];
         NSString *code = speechCodes()[source], *target = LanguageChoice.current.target;
-        __atomic_store_n(&latestDraft, token, __ATOMIC_RELEASE);
+        if (live) __atomic_store_n(&latestDraft, token, __ATOMIC_RELEASE);
         dispatch_async(translationQueue(), ^{
             @autoreleasepool {
                 if (!final && token != __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE)) return;
@@ -116,6 +117,8 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     NSUInteger heard, probeStart, received, decodedThrough, quietThrough;
     NSString *mismatch;
     BOOL triedIdentifier, hasOpenWords;
+    Recognizer *lender;
+    EchoTrack *echoes;
     void (^emit)(BOOL, NSUInteger, NSString *);
 }
 
@@ -131,6 +134,25 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
         }
     }
     return identifier != NULL;
+}
+
+// The models are read-only. Each input keeps its own stream and language.
+- (instancetype)initSharing:(Recognizer *)other output:(void (^)(BOOL, NSUInteger, NSString *))output {
+    self = [super init];
+    if (!self || !other) return nil;
+    lender = other;
+    echoes = EchoTrack.new;
+    emit = [output copy];
+    terms = other->terms;
+    correct = other->correct;
+    previousLanguage = -1;
+    automatic = other->automatic;
+    for (int i=0; i<2; i++) models[i] = other->models[i];
+    if (automatic) {
+        if (![self loadIdentifier]) return nil;
+        pending = NSMutableData.data;
+    } else if (![self begin:other->source]) return nil;
+    return self;
 }
 
 - (instancetype)initWithLanguage:(NSUInteger)language output:(void (^)(BOOL, NSUInteger, NSString *))output {
@@ -177,15 +199,15 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     NSArray *events = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     // Word times restart with each stream. Its audio always ends at the
     // last sample heard, including when a probe or held prefix is replayed.
-    SpeakerTrack *track = _speakers;
+    EchoTrack *track = echoes;
     NSUInteger began = heard - MIN(heard,received);
-    Speaker (^speaker)(double, double) = track ? ^Speaker(double start, double stop) {
-        return [track from:began+(NSUInteger)(start*SpeechRate) to:began+(NSUInteger)(stop*SpeechRate)];
+    BOOL (^echo)(double, double) = track ? ^BOOL(double start, double stop) {
+        return [track echoFrom:began+(NSUInteger)(start*SpeechRate) to:began+(NSUInteger)(stop*SpeechRate)];
     } : nil;
     for (NSDictionary *event in events) {
         BOOL final = [event[@"type"] isEqual:@"commit"];
         if (!final && ![event[@"type"] isEqual:@"partial"]) continue;
-        NSString *line = captionWords(event,final,&committedThrough,speaker);
+        NSString *line = captionWords(event,final,&committedThrough,final ? echo : nil);
         // A growing streaming tail can be entirely phonetic guesses. Use
         // the full pass's word times, even when an older sentence stays open.
         NSArray *open = event[@"open"];
@@ -355,14 +377,21 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     }
 }
 
+- (void)feed:(const float *)mic over:(const float *)call count:(NSUInteger)n {
+    NSData *voice = [echoes hear:mic over:call count:n];
+    [self feed:voice.bytes count:voice.length/sizeof(float)];
+}
+
 - (void)finish {
+    NSData *rest = echoes.rest;
+    [self feed:rest.bytes count:rest.length/sizeof(float)];
     if (pending.length) [self routeEnding:YES];
     if (!automatic && !stream) [self checkProbeEnding:YES];
     [self flush];
 }
 - (void)dealloc {
     if (stream) tinyasr_session_free(stream);
-    for (int i=0; i<2; i++) if (models[i]) tinyasr_free(models[i]);
+    for (int i=0; i<2; i++) if (models[i] && !lender) tinyasr_free(models[i]);
     if (identifier) tinylid_free(identifier);
 }
 @end
@@ -375,29 +404,30 @@ int smokeTest(NSString *path, NSUInteger language) {
     BOOL call = in.processingFormat.channelCount == 2;
     if (!in || in.processingFormat.sampleRate != 16000 || (!call && in.processingFormat.channelCount != 1)) return 2;
     __block BOOL partial = NO, final = NO, failed = NO;
-    Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
-        if (!done) { partial = YES; return; }
+    void (^show)(NSString *, NSUInteger, NSString *) = ^(NSString *who, NSUInteger lang, NSString *text) {
         final = YES;
-        for (NSString *turn in [captionTurns(text) componentsSeparatedByString:@"\n"]) {
-            NSString *phrase = [turn componentsSeparatedByString:@"\t"].lastObject;
-            NSString *who = [turn hasPrefix:@"1\t"] ? @"Them: " : [turn hasPrefix:@"2\t"] ? @"Me: " : @"";
+        for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
             printf("%s\t%s%s\n",speechCodes()[lang].UTF8String,who.UTF8String,phrase.UTF8String);
             if (!translationRoute(speechCodes()[lang],target).count) continue;
             NSString *result = translateText(phrase,speechCodes()[lang],target,true);
             if (![result length]) failed = YES;
             else printf("translation\t%s\n",result.UTF8String);
         }
+    };
+    Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
+        if (!done) partial = YES;
+        else show(call ? @"Them: " : @"",lang,text);
+    }];
+    Recognizer *own = !call ? nil : [[Recognizer alloc] initSharing:r output:^(BOOL done, NSUInteger lang, NSString *text) {
+        if (done) show(@"Me: ",lang,text);
     }];
     AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:in.processingFormat frameCapacity:320];
-    if (call) r.speakers = SpeakerTrack.new;
     while ([in readIntoBuffer:buf error:nil] && buf.frameLength) {
-        float *x = buf.floatChannelData[0], *y = call ? buf.floatChannelData[1] : NULL;
-        if (call) {
-            [r.speakers addSystem:x count:buf.frameLength mic:y count:buf.frameLength total:buf.frameLength];
-            for (NSUInteger i=0; i<buf.frameLength; i++) x[i] = fmaxf(-1,fminf(1,x[i]+y[i]));
-        }
-        [r feed:x count:buf.frameLength];
+        float *const *sides = buf.floatChannelData;
+        [r feed:sides[0] count:buf.frameLength];
+        if (own) [own feed:sides[1] over:sides[0] count:buf.frameLength];
     }
     [r finish];
+    [own finish];
     return partial && final && !failed ? 0 : 1;
 }

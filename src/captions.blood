@@ -18,8 +18,15 @@ priv struct Line {
     stable: bool = false
     reveal_at: u64 = 0
     read_until: u64 = 0
-    // 1 is the other side, 2 is you. Known only while both inputs are on.
-    speaker: u64 = 0
+    // Position in the transcript once completed.
+    row: u64 = 0
+}
+
+// Completed captions from both sides share one order, as they were finished.
+@derive(Copy)
+priv struct Row {
+    mine: bool
+    at: u64
 }
 
 priv struct Request {
@@ -32,6 +39,11 @@ priv struct Request {
 priv struct Session {
     lines: Vec<Line> = []
     committed: u64 = 0
+    // Your side of a call, when both inputs are on. It never touches the live
+    // caption, so the question you are answering stays on screen.
+    mine: Vec<Line> = []
+    rows: Vec<Row> = []
+    both: bool = false
     serial: u64 = 0
     cursor: u64 = 0
     last_speech: u64 = 0
@@ -53,15 +65,15 @@ priv struct Session {
     reply_from: u64 = 0
 }
 
-priv fn speaker_of(phrase: str) -> u64 {
-    if phrase.starts_with("1\t") { return 1 }
-    if phrase.starts_with("2\t") { return 2 }
-    0
+priv fn completed(s: Session, i: u64) -> Line {
+    let row = s.rows[i]
+    if row.mine { s.mine[row.at].clone() } else { s.lines[row.at].clone() }
 }
 
-priv fn words_of(phrase: str) -> str {
-    if speaker_of(phrase) == 0 { return phrase.clone() }
-    phrase.split("\t")[1].clone()
+// 1 is the other side and 2 is you. One input alone can't tell.
+priv fn speaker(s: Session, i: u64) -> u64 {
+    if !s.both { return 0 }
+    if s.rows[i].mine { 2 } else { 1 }
 }
 
 priv fn still_matches(text: str, prefix: str) -> bool {
@@ -117,7 +129,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     let end = start + parts.len()
     let first_change = end
     for i in start..end {
-        let part = words_of(parts[i - start])
+        let part = parts[i - start]
         if i == s.lines.len() { s.lines.push(Line { seen: now, source: language }) }
         let complete = final_line || i + 1 < end
         if s.lines[i].source != language { s.lines[i] = Line { seen: now, source: language } }
@@ -140,7 +152,6 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         let changing = confirmed != part && part.contains(" ")
         s.lines[i].reveal_at = if changing { now + 380 } else { 0 }
         s.lines[i].text = part.clone()
-        s.lines[i].speaker = speaker_of(parts[i - start])
         s.lines[i].stable = !confirmed.is_empty()
         if !s.translate || language == s.target { continue }
 
@@ -165,7 +176,13 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     if !split {
         while s.lines.len() > end { let _ = s.lines.pop() ?? Line {} }
     }
-    if final_line { s.committed = end }
+    if final_line {
+        for i in start..end {
+            s.lines[i].row = s.rows.len()
+            s.rows.push(Row { mine: false, at: i })
+        }
+        s.committed = end
+    }
     if first_change < end { s.last_speech = now }
     if !s.reviewing {
         if !s.visible {
@@ -181,6 +198,39 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     }
     s.visible = true
     jobs
+}
+
+// Only completed phrases arrive for your side.
+priv fn remember(mut s: Session, text: str, language: u64, now: u64) -> Vec<Request> {
+    let jobs: Vec<Request> = []
+    if text.is_empty() { return jobs }
+    for part in text.split("\n") {
+        let line = Line { text: part.clone(), source: language, seen: now, row: s.rows.len() }
+        if s.translate && language != s.target {
+            s.serial += 1
+            line.id = s.serial
+            line.requested = part.clone()
+            line.guaranteed = true
+            jobs.push(Request { id: s.serial, text: part.clone(), complete: true, source: language })
+        }
+        s.rows.push(Row { mine: true, at: s.mine.len() })
+        s.mine.push(line)
+    }
+    jobs
+}
+
+// Returns the transcript position plus one.
+priv fn translated_mine(mut s: Session, id: u64, result: str) -> u64 {
+    let i = s.mine.len()
+    while id != 0 && i > 0 {
+        i -= 1
+        if s.mine[i].id == id {
+            s.mine[i].translation = result.clone()
+            s.mine[i].shown = s.mine[i].text.clone()
+            return s.mine[i].row + 1
+        }
+    }
+    0
 }
 
 priv fn translated(mut s: Session, id: u64, result: str) -> u64 {
@@ -212,18 +262,20 @@ priv fn translated(mut s: Session, id: u64, result: str) -> u64 {
 
 // A saved file is never rewritten. Hold a completed line back only while
 // its own translation is still on the way.
-priv fn awaiting_translation(s: Session, i: u64) -> bool {
-    let row = s.lines[i]
+priv fn awaiting_translation(s: Session, row: Line) -> bool {
     s.translate && row.id != 0 && row.guaranteed && row.requested == row.text && row.shown != row.text
 }
 
 priv fn transcript(s: Session) -> str {
     let rows: Vec<str> = []
-    for i in 0..s.committed {
-        rows.push(s.lines[i].text.clone())
-        if s.lines[i].shown == s.lines[i].text && !s.lines[i].translation.is_empty() {
-            rows.push(s.lines[i].translation.clone())
-        }
+    let last: u64 = 0
+    for i in 0..s.rows.len() {
+        let who = speaker(s, i)
+        if who != last { rows.push(if who == 2 { "Me:" } else { "Them:" }) }
+        last = who
+        let row = completed(s, i)
+        rows.push(row.text.clone())
+        if row.shown == row.text && !row.translation.is_empty() { rows.push(row.translation.clone()) }
         rows.push("")
     }
     std.text.join(rows, "\n")
@@ -232,6 +284,8 @@ priv fn transcript(s: Session) -> str {
 priv fn reset(mut s: Session) {
     // Keep the generation counter across sessions to reject late translations.
     s.lines = []
+    s.mine = []
+    s.rows = []
     s.committed = 0
     s.cursor = 0
     s.last_speech = 0
@@ -247,6 +301,7 @@ priv fn reset(mut s: Session) {
 priv fn ready(mut s: Session) {
     if !s.starting || s.stopping { return }
     reset(mut s)
+    s.both = s.audio == 2
     s.starting = false
     s.listening = true
 }
@@ -309,11 +364,15 @@ priv fn hold(mut s: Session, index: u64, now: u64) {
     }
 }
 
+// Everything completed by either side, then the live draft.
+priv fn talk_length(s: Session) -> u64 { s.rows.len() + s.lines.len() - s.committed }
+
 // Begin with the phrase on screen and up to four before it. Everything said
 // from there on belongs to the conversation until replies are stopped.
 priv fn start_replies(mut s: Session) {
     s.replying = true
-    s.reply_from = if s.cursor > 4 { s.cursor - 4 } else { 0 }
+    let shown = if s.cursor < s.committed { s.lines[s.cursor].row } else { s.rows.len() + s.cursor - s.committed }
+    s.reply_from = if shown > 4 { shown - 4 } else { 0 }
     if s.lines.is_empty() || s.reviewing || s.visible { return }
     s.cursor = s.lines.len() - 1
     s.visible = true
@@ -321,24 +380,27 @@ priv fn start_replies(mut s: Session) {
 
 // Bound a long call to its last 300 phrases.
 priv fn reply_start(s: Session) -> u64 {
-    let end = s.lines.len()
+    let end = talk_length(s)
     let recent = if end > 300 { end - 300 } else { 0 }
     std.num.max(recent, std.num.min(s.reply_from, end))
 }
 
 priv fn reply_context(s: Session) -> str {
     let lines: Vec<str> = []
-    for i in reply_start(s)..s.lines.len() {
-        let row = s.lines[i]
-        let who = if row.speaker == 2 { "Me: " } else if row.speaker == 1 || s.audio == 0 { "Them: " } else { "" }
-        lines.push(std.text.join([who, row.text.clone()], ""))
+    let done = s.rows.len()
+    for i in reply_start(s)..talk_length(s) {
+        let mine = i < done && s.rows[i].mine
+        let who = if mine { "Me: " } else if s.audio != 1 { "Them: " } else { "" }
+        let text = if i < done { completed(s, i).text } else { s.lines[s.committed + i - done].text.clone() }
+        lines.push(std.text.join([who, text], ""))
     }
     std.text.join(lines, "\n")
 }
 
 // Your own words add context, but don't need an answer.
 priv fn reply_due(s: Session) -> bool {
-    !s.lines.is_empty() && s.lines[s.lines.len() - 1].speaker != 2
+    if s.lines.len() > s.committed { return true }
+    !s.rows.is_empty() && !s.rows[s.rows.len() - 1].mine
 }
 
 priv fn resume(mut s: Session) {
