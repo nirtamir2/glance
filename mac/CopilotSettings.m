@@ -1,150 +1,505 @@
 #import "Copilot.h"
 
-@interface CopilotSettings : NSWindowController <NSComboBoxDelegate>
-@property NSPopUpButton *provider;
-@property NSComboBox *models;
+static NSString *const favoritesTab = @"Favorites";
+
+static NSImage *providerIcon(NSString *provider) {
+    if ([provider isEqual:favoritesTab])
+        return [[NSImage imageWithSystemSymbolName:@"star.fill" accessibilityDescription:nil]
+            imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.systemYellowColor]]];
+    static NSMutableDictionary *icons;
+    if (!icons) icons = NSMutableDictionary.dictionary;
+    if (!icons[provider]) {
+        NSString *name = [provider isEqual:@"Claude Code"] ? @"claude" : provider.lowercaseString;
+#ifdef GLANCE_TEST
+        NSString *path = [NSString stringWithFormat:@"assets/Providers/%@.png",name];
+#else
+        NSString *path = [NSBundle.mainBundle pathForResource:name ofType:@"png" inDirectory:@"Providers"];
+#endif
+        NSImage *image = path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+        icons[provider] = image ?: [NSImage imageWithSystemSymbolName:@"cpu" accessibilityDescription:nil];
+    }
+    return icons[provider];
+}
+
+static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CGFloat size, BOOL strong) {
+    NSTextField *field = [NSTextField wrappingLabelWithString:text];
+    field.frame = frame;
+    field.textColor = strong ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    field.font = [NSFont systemFontOfSize:size weight:strong ? NSFontWeightSemibold : NSFontWeightRegular];
+    [parent addSubview:field];
+    return field;
+}
+
+@interface ModelList : NSView
+@end
+@implementation ModelList
+- (BOOL)isFlipped { return YES; }
+@end
+
+// Keep each row a real button, with a separate accessible star target.
+@interface ModelButton : NSButton
+@property BOOL chosen;
+@property NSString *value;
+@property NSImage *icon;
+@property BOOL tab;
+@end
+@implementation ModelButton {
+    NSTrackingArea *_tracking;
+    BOOL _over;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+- (void)mouseEntered:(NSEvent *)event { _over = YES; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { _over = NO; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)dirty {
+    if (_chosen || self.highlighted || _over) {
+        NSColor *fill = _chosen && _tab ? [NSColor.controlAccentColor colorWithAlphaComponent:.31] :
+            [NSColor colorWithWhite:1 alpha:self.highlighted ? .19 : _chosen ? .11 : .06];
+        [fill setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    }
+    CGFloat h = NSHeight(self.bounds), w = NSWidth(self.bounds), x = 10;
+    if (_icon) {
+        CGFloat size = _tab ? 17 : 15;
+        [_icon drawInRect:NSMakeRect(x,round((h-size)/2),size,size) fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        x += size+8;
+    }
+    NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:_chosen ? NSFontWeightSemibold : NSFontWeightRegular],
+        NSForegroundColorAttributeName:NSColor.labelColor,NSParagraphStyleAttributeName:style};
+    [self.title drawInRect:NSMakeRect(x,round((h-17)/2),w-x-(_chosen && !_tab ? 27 : 6),18) withAttributes:attributes];
+    if (_chosen && !_tab) {
+        NSImage *mark = [[NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:nil]
+            imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.controlAccentColor]]];
+        [mark drawInRect:NSMakeRect(w-21,round(h/2)-6,13,12) fromRect:NSZeroRect
+               operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+}
+@end
+
+@interface CopilotPanel : NSPanel
+@property(copy) BOOL (^favoriteShortcut)(NSUInteger);
+@end
+@implementation CopilotPanel
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ((event.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagShift|
+            NSEventModifierFlagOption|NSEventModifierFlagControl)) == NSEventModifierFlagCommand &&
+        event.charactersIgnoringModifiers.length == 1) {
+        NSInteger slot = event.charactersIgnoringModifiers.integerValue;
+        if (slot > 0 && _favoriteShortcut && _favoriteShortcut(slot-1)) return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
+@interface CopilotSettings : NSWindowController <NSSearchFieldDelegate>
+@property NSSearchField *search;
 @property NSSwitch *toggle;
 @property NSTextField *instructions, *note, *privacy;
 @property NSButton *save;
+@property NSView *rail, *options;
+@property NSScrollView *scroll;
+@property ModelList *list;
+@property NSMutableDictionary<NSString *,NSArray<ReplyChoice *> *> *catalog;
+@property NSMutableDictionary<NSString *,NSString *> *errors, *efforts;
+@property NSMutableSet<NSString *> *fast;
+@property NSMutableArray<NSString *> *favorites;
+@property NSString *tab;
+@property ReplyChoice *selection;
+@property NSArray<ReplyChoice *> *visible;
 @property NSUInteger generation;
-@property BOOL available;
 @end
 
 @implementation CopilotSettings
-- (NSTextField *)label:(NSString *)text frame:(NSRect)frame {
-    NSTextField *label = [NSTextField wrappingLabelWithString:text];
-    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    label.frame = frame;
-    [self.window.contentView addSubview:label];
-    return label;
+- (ModelButton *)button:(NSString *)title value:(NSString *)value in:(NSView *)view frame:(NSRect)frame action:(SEL)action {
+    ModelButton *button = [[ModelButton alloc] initWithFrame:frame];
+    button.bordered = NO;
+    button.title = title;
+    button.value = value;
+    button.target = self;
+    button.action = action;
+    button.accessibilityLabel = title;
+    [view addSubview:button];
+    return button;
 }
 
 - (instancetype)init {
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,436,356)
+    CopilotPanel *panel = [[CopilotPanel alloc] initWithContentRect:NSMakeRect(0,0,636,510)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     if (!(self = [super initWithWindow:panel])) return nil;
     panel.title = @"Glance Copilot";
     panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     panel.hidesOnDeactivate = NO;
-    panel.contentView.wantsLayer = YES;
-    panel.contentView.layer.backgroundColor = [NSColor colorWithWhite:.11 alpha:1].CGColor;
     panel.becomesKeyOnlyIfNeeded = NO;
     panel.releasedWhenClosed = NO;
     [panel center];
-    NSTextField *title = [self label:@"Suggest replies" frame:NSMakeRect(20,315,250,23)];
-    title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
-    [self label:@"Click the reply arrow in the notch or press ⌥⌘A." frame:NSMakeRect(20,291,402,20)];
+    NSView *root = panel.contentView;
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = [NSColor colorWithWhite:.115 alpha:1].CGColor;
+    pickerLabel(root,@"Suggest replies",NSMakeRect(20,467,320,24),17,YES);
+    pickerLabel(root,@"Click the reply arrow in the notch or press ⌥⌘A.",NSMakeRect(20,447,510,20),13,NO);
     _toggle = NSSwitch.new;
-    _toggle.frame = NSMakeRect(370,314,46,26);
+    _toggle.frame = NSMakeRect(574,459,44,26);
     _toggle.target = self;
     _toggle.action = @selector(validate);
-    [_toggle setAccessibilityLabel:@"Suggest replies"];
-    [panel.contentView addSubview:_toggle];
+    _toggle.accessibilityLabel = @"Suggest replies";
+    [root addSubview:_toggle];
 
-    [self label:@"Provider" frame:NSMakeRect(20,251,88,20)];
-    _provider = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(122,247,296,28)];
-    [_provider addItemsWithTitles:@[@"Ollama",@"Codex",@"Claude Code"]];
-    _provider.target = self;
-    _provider.action = @selector(refresh);
-    [_provider setAccessibilityLabel:@"Model provider"];
-    [panel.contentView addSubview:_provider];
-    [self label:@"Model" frame:NSMakeRect(20,214,86,20)];
-    _models = [[NSComboBox alloc] initWithFrame:NSMakeRect(125,211,253,26)];
-    _models.completes = YES;
-    _models.delegate = self;
-    _models.numberOfVisibleItems = 9;
-    [_models setAccessibilityLabel:@"Reply model"];
-    [panel.contentView addSubview:_models];
-    NSButton *scan = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.clockwise"
-        accessibilityDescription:@"Refresh models"] target:self action:@selector(refresh)];
-    scan.frame = NSMakeRect(382,210,35,28);
-    scan.toolTip = @"Check again for models";
-    [panel.contentView addSubview:scan];
-    _note = [self label:@"" frame:NSMakeRect(123,183,296,26)];
-    _note.font = [NSFont systemFontOfSize:11];
-    [self label:@"Instructions" frame:NSMakeRect(20,155,104,20)];
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(20,158,596,276)];
+    box.wantsLayer = YES;
+    box.layer.cornerRadius = 11;
+    box.layer.borderWidth = 1;
+    box.layer.borderColor = [NSColor colorWithWhite:1 alpha:.12].CGColor;
+    box.layer.backgroundColor = [NSColor colorWithWhite:.145 alpha:1].CGColor;
+    [root addSubview:box];
+    for (NSValue *rect in @[[NSValue valueWithRect:NSMakeRect(143,0,1,276)],
+                            [NSValue valueWithRect:NSMakeRect(445,0,1,276)],
+                            [NSValue valueWithRect:NSMakeRect(144,235,301,1)]]) {
+        NSView *rule = [[NSView alloc] initWithFrame:rect.rectValue];
+        rule.wantsLayer = YES;
+        rule.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:.10].CGColor;
+        [box addSubview:rule];
+    }
+    _rail = [[NSView alloc] initWithFrame:NSMakeRect(0,0,143,276)];
+    [box addSubview:_rail];
+    NSInteger i = 0;
+    for (NSString *name in [@[favoritesTab] arrayByAddingObjectsFromArray:replyProviders()]) {
+        ModelButton *tab = [self button:name value:name in:_rail frame:NSMakeRect(7,235-i*36-(i ? 6 : 0),129,33)
+                                action:@selector(switchTab:)];
+        tab.icon = providerIcon(name);
+        tab.tab = YES;
+        i++;
+    }
+    NSButton *refresh = [NSButton buttonWithTitle:@"Refresh models" image:[NSImage imageWithSystemSymbolName:@"arrow.clockwise"
+        accessibilityDescription:nil] target:self action:@selector(refresh)];
+    refresh.frame = NSMakeRect(7,9,129,26);
+    refresh.font = [NSFont systemFontOfSize:12];
+    refresh.bordered = NO;
+    refresh.contentTintColor = NSColor.secondaryLabelColor;
+    [_rail addSubview:refresh];
+
+    _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(153,243,283,25)];
+    _search.delegate = self;
+    _search.accessibilityLabel = @"Search models";
+    _search.focusRingType = NSFocusRingTypeNone;
+    [box addSubview:_search];
+    _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(144,4,301,227)];
+    _scroll.hasVerticalScroller = YES;
+    _scroll.autohidesScrollers = YES;
+    _scroll.drawsBackground = NO;
+    _list = [[ModelList alloc] initWithFrame:_scroll.bounds];
+    _scroll.documentView = _list;
+    [box addSubview:_scroll];
+    _options = [[NSView alloc] initWithFrame:NSMakeRect(446,0,150,276)];
+    [box addSubview:_options];
+
+    _note = pickerLabel(root,@"",NSMakeRect(20,128,596,22),12,NO);
+    pickerLabel(root,@"Instructions",NSMakeRect(20,96,102,20),13,YES);
     _instructions = [NSTextField textFieldWithString:@""];
     _instructions.placeholderString = @"Optional, e.g. “Keep it casual”";
-    _instructions.frame = NSMakeRect(125,152,289,26);
-    [_instructions setAccessibilityLabel:@"Optional instructions until quit"];
-    [panel.contentView addSubview:_instructions];
-    NSTextField *hint = [self label:@"Cleared when you quit Glance." frame:NSMakeRect(123,130,288,17)];
-    hint.font = [NSFont systemFontOfSize:11];
-    hint.textColor = NSColor.secondaryLabelColor;
-    _privacy = [self label:@"" frame:NSMakeRect(20,57,396,60)];
-    _privacy.font = [NSFont systemFontOfSize:12];
-    _privacy.textColor = NSColor.secondaryLabelColor;
+    _instructions.frame = NSMakeRect(118,94,498,25);
+    _instructions.accessibilityLabel = @"Optional instructions until quit";
+    [root addSubview:_instructions];
+    _privacy = pickerLabel(root,@"",NSMakeRect(20,45,596,40),12,NO);
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(close)];
     cancel.keyEquivalent = @"\e";
-    cancel.frame = NSMakeRect(230,13,90,32);
-    [panel.contentView addSubview:cancel];
+    cancel.frame = NSMakeRect(441,11,85,30);
+    [root addSubview:cancel];
     _save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(apply)];
     _save.keyEquivalent = @"\r";
-    _save.frame = NSMakeRect(325,13,94,32);
-    [panel.contentView addSubview:_save];
+    _save.frame = NSMakeRect(529,11,90,30);
+    [root addSubview:_save];
+    __weak CopilotSettings *weak = self;
+    panel.favoriteShortcut = ^BOOL(NSUInteger slot) { return [weak pickFavorite:slot]; };
     return self;
 }
 
 - (void)showWindow:(id)sender {
     ReplyModel *model = ReplyModel.current;
-    [_provider selectItemWithTitle:model.provider];
     _toggle.state = model.enabled;
     _instructions.stringValue = model.instructions ?: @"";
+    _favorites = [model.favorites mutableCopy] ?: NSMutableArray.array;
+    _efforts = NSMutableDictionary.dictionary;
+    _fast = NSMutableSet.set;
+    _selection = [ReplyChoice provider:model.provider model:model.model.length ? model.model : @"default" name:nil];
+    if (model.effort.length) _efforts[_selection.key] = model.effort;
+    if (model.fast) [_fast addObject:_selection.key];
+    _tab = [_favorites containsObject:_selection.key] ? favoritesTab : model.provider;
+    _search.stringValue = @"";
     [self refresh];
     [NSApp activate];
     [super showWindow:sender];
+    [self.window makeFirstResponder:_search];
+}
+- (void)close {
+    _generation++;
+    [super close];
+}
+
+- (void)refresh {
+    _catalog = NSMutableDictionary.dictionary;
+    _errors = NSMutableDictionary.dictionary;
+    _generation++;
+    [self loadTab];
+}
+
+// Load the active provider and those used by favorites. Scanning one CLI
+// never blocks the search field or replaces a later choice.
+- (void)loadTab {
+    for (ModelButton *button in _rail.subviews) if ([button isKindOfClass:ModelButton.class]) {
+        button.chosen = [button.value isEqual:_tab];
+        button.needsDisplay = YES;
+        button.accessibilityValue = @(button.chosen);
+    }
+    _search.placeholderString = ([_tab isEqual:favoritesTab] || [_tab isEqual:@"Ollama"]) ?
+        @"Search models" : @"Search or enter a model ID";
+    NSUInteger generation = _generation;
+    NSMutableOrderedSet *needed = NSMutableOrderedSet.orderedSet;
+    if ([_tab isEqual:favoritesTab]) {
+        for (NSString *key in _favorites) [needed addObject:[key componentsSeparatedByString:@"|"].firstObject];
+    } else [needed addObject:_tab];
+    if (_selection) [needed addObject:_selection.provider];
+    for (NSString *provider in needed) {
+        if (_catalog[provider] || ![replyProviders() containsObject:provider]) continue;
+        _catalog[provider] = @[];
+        _errors[provider] = @"Looking for models…";
+        loadReplyModels(provider, ^(NSArray<ReplyChoice *> *choices, NSString *error) {
+            if (generation != self.generation) return;
+            NSMutableArray *items = choices.mutableCopy;
+            if (![provider isEqual:@"Ollama"]) {
+                NSMutableArray *keys = self.favorites.mutableCopy;
+                if (self.selection) [keys addObject:self.selection.key];
+                for (NSString *key in keys) {
+                    NSArray *parts = [key componentsSeparatedByString:@"|"];
+                    if (parts.count != 2 || ![provider isEqual:parts.firstObject] || !validReplyID(provider,parts.lastObject)) continue;
+                    if (![[items valueForKey:@"model"] containsObject:parts.lastObject])
+                        [items addObject:[ReplyChoice provider:provider model:parts.lastObject name:nil]];
+                }
+            }
+            self.catalog[provider] = items;
+            self.errors[provider] = error;
+            ReplyChoice *match = [self choice:self.selection.key];
+            if (match) self.selection = match;
+            if ([self.tab isEqual:provider] || [self.tab isEqual:favoritesTab]) [self reloadList:YES];
+            else [self validate];
+        });
+    }
+    [self reloadList:YES];
+}
+
+- (ReplyChoice *)choice:(NSString *)key {
+    NSString *provider = [key componentsSeparatedByString:@"|"].firstObject;
+    if (!provider) return nil;
+    for (ReplyChoice *item in _catalog[provider]) if ([item.key isEqual:key]) return item;
+    return nil;
+}
+
+- (void)switchTab:(ModelButton *)button {
+    _tab = button.value;
+    _search.stringValue = @"";
+    [self loadTab];
+    [self.window makeFirstResponder:_search];
+}
+
+- (void)reloadList:(BOOL)resetScroll {
+    BOOL favorites = [_tab isEqual:favoritesTab];
+    NSString *query = [_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSMutableArray *matches = NSMutableArray.array;
+    NSArray *keys = favorites ? _favorites : [_catalog[_tab] valueForKey:@"key"];
+    for (NSString *key in keys) {
+        ReplyChoice *item = [self choice:key];
+        if (!item) continue;
+        if (!query.length || [item.name localizedCaseInsensitiveContainsString:query] ||
+            [item.model localizedCaseInsensitiveContainsString:query] ||
+            (favorites && [item.provider localizedCaseInsensitiveContainsString:query])) [matches addObject:item];
+    }
+    if (!favorites && ![_tab isEqual:@"Ollama"] && !_errors[_tab] && validReplyID(_tab,query) &&
+        ![[matches valueForKey:@"model"] containsObject:query]) {
+        [matches addObject:[ReplyChoice provider:_tab model:query name:[@"Use “" stringByAppendingFormat:@"%@”",query]]];
+    }
+    _visible = matches;
+    _list.subviews = @[];
+    CGFloat w = NSWidth(_scroll.contentView.bounds);
+    _list.frame = NSMakeRect(0,0,w,MAX(NSHeight(_scroll.contentView.bounds),_visible.count*32));
+    if (resetScroll) [_list scrollPoint:NSZeroPoint];
+    if (!_visible.count) {
+        NSString *message = _errors[_tab] ?: (favorites && !_favorites.count ?
+            @"Star a model to pin it here.\nUse ⌘1–9 to pick favorites." : @"No matching models");
+        NSTextField *empty = pickerLabel(_list,message,NSMakeRect(20,78,w-40,75),13,NO);
+        empty.alignment = NSTextAlignmentCenter;
+    }
+    NSUInteger index = 0;
+    for (ReplyChoice *item in _visible) {
+        CGFloat y = 32*index++;
+        NSUInteger slot = [_favorites indexOfObject:item.key];
+        BOOL starred = slot != NSNotFound;
+        BOOL shortcut = slot < 9;
+        BOOL chosen = [item.key isEqual:_selection.key];
+        ModelButton *row = [self button:item.name value:item.key in:_list
+            frame:NSMakeRect(6,y,w-(shortcut ? 78 : 45),31) action:@selector(selectRow:)];
+        row.chosen = chosen;
+        row.icon = providerIcon(item.provider);
+        row.toolTip = [NSString stringWithFormat:@"%@ · %@",item.provider,item.model];
+        row.accessibilityLabel = [NSString stringWithFormat:@"%@, %@",item.provider,item.name];
+        row.accessibilityValue = @(chosen);
+        if (chosen && resetScroll) [_list scrollRectToVisible:row.frame];
+        if (shortcut) {
+            NSString *key = [NSString stringWithFormat:@"⌘%lu",slot+1];
+            pickerLabel(_list,key,NSMakeRect(w-64,y+8,35,17),12,NO);
+        }
+        NSString *title = [(starred ? @"Unstar " : @"Star ") stringByAppendingString:item.name];
+        NSButton *star = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:starred ? @"star.fill" : @"star"
+            accessibilityDescription:title] target:self action:@selector(toggleStar:)];
+        star.frame = NSMakeRect(w-35,y+2,28,27);
+        star.tag = index-1;
+        star.bordered = NO;
+        star.toolTip = title;
+        star.contentTintColor = starred ? NSColor.systemYellowColor : [NSColor colorWithWhite:.64 alpha:1];
+        [_list addSubview:star];
+    }
+    [self showOptions];
+    [self validate];
+}
+
+- (void)toggleStar:(NSButton *)button {
+    ReplyChoice *item = _visible[button.tag];
+    if (![_favorites containsObject:item.key]) {
+        [_favorites addObject:item.key];
+        [self rememberCustom:item];
+    } else [_favorites removeObject:item.key];
+    [self reloadList:NO];
+}
+- (void)rememberCustom:(ReplyChoice *)item {
+    if ([self choice:item.key]) return;
+    item.name = item.model;
+    _catalog[item.provider] = [_catalog[item.provider] arrayByAddingObject:item];
+}
+- (void)pick:(ReplyChoice *)item {
+    [self rememberCustom:item];
+    _selection = item;
+    [self reloadList:NO];
+}
+- (void)selectRow:(ModelButton *)button {
+    for (ReplyChoice *item in _visible) if ([item.key isEqual:button.value]) { [self pick:item]; break; }
+}
+- (BOOL)pickFavorite:(NSUInteger)slot {
+    if (slot >= _favorites.count) return NO;
+    NSString *key = _favorites[slot];
+    NSArray *parts = [key componentsSeparatedByString:@"|"];
+    if (parts.count != 2 || !validReplyID(parts.firstObject,parts.lastObject)) return NO;
+    _selection = [self choice:key] ?: [ReplyChoice provider:parts.firstObject model:parts.lastObject name:nil];
+    _tab = favoritesTab;
+    _search.stringValue = @"";
+    [self loadTab];
+    return YES;
+}
+
+- (NSString *)effort {
+    NSString *saved = _efforts[_selection.key];
+    if ([_selection.efforts containsObject:saved]) return saved;
+    if ([_selection.efforts containsObject:@"low"]) return @"low";
+    return _selection.efforts.firstObject ?: ([_selection.provider isEqual:@"Codex"] ? @"low" : @"");
+}
+- (void)selectEffort:(ModelButton *)button {
+    _efforts[_selection.key] = button.value;
+    [self showOptions];
+}
+- (void)toggleFast:(NSButton *)sender {
+    if (sender.state) [_fast addObject:_selection.key];
+    else [_fast removeObject:_selection.key];
+}
+- (void)showOptions {
+    _options.subviews = @[];
+    BOOL sameProvider = [_selection.provider isEqual:_tab] || [_tab isEqual:favoritesTab];
+    if (_errors[_tab] && _catalog[_tab].count) {
+        pickerLabel(_options,@"Setup",NSMakeRect(13,241,132,22),13,YES);
+        pickerLabel(_options,_errors[_tab],NSMakeRect(13,119,124,120),12,NO);
+        return;
+    }
+    if (!sameProvider || ![self choice:_selection.key] || !_selection.efforts.count) {
+        pickerLabel(_options,@"Model options",NSMakeRect(13,241,132,22),13,YES);
+        NSString *text = !sameProvider ? @"Choose a model to see its options." :
+            [_selection.provider isEqual:@"Ollama"] ? @"Runs on this Mac with thinking off for faster replies." :
+            @"Uses the provider’s default settings.";
+        pickerLabel(_options,text,NSMakeRect(13,119,124,120),12,NO);
+        return;
+    }
+    pickerLabel(_options,@"Reasoning",NSMakeRect(13,241,128,22),13,YES);
+    CGFloat y = 214;
+    for (NSString *value in _selection.efforts) {
+        NSString *title = [value isEqual:@"xhigh"] ? @"Extra high" : value.capitalizedString;
+        ModelButton *button = [self button:title value:value in:_options frame:NSMakeRect(6,y,138,26)
+                                    action:@selector(selectEffort:)];
+        button.chosen = [[self effort] isEqual:value];
+        button.accessibilityValue = @(button.chosen);
+        y -= 26;
+    }
+    if (_selection.supportsFast) {
+        NSButton *fast = [NSButton checkboxWithTitle:@"Fast mode" target:self action:@selector(toggleFast:)];
+        fast.frame = NSMakeRect(14,32,132,21);
+        fast.state = [_fast containsObject:_selection.key];
+        fast.toolTip = @"Use priority service for this model. May cost more.";
+        [_options addSubview:fast];
+        pickerLabel(_options,@"May cost more",NSMakeRect(15,11,128,18),11,NO);
+    }
 }
 
 - (void)validate {
-    NSString *name = _models.stringValue;
-    NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:
-        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:/+"].invertedSet;
-    BOOL valid = name.length && name.length <= 128 && ![name hasPrefix:@"-"] &&
-        [name rangeOfCharacterFromSet:bad].location == NSNotFound;
-    if ([_provider.title isEqual:@"Ollama"]) valid = [_models.objectValues containsObject:name];
-    _save.enabled = !_toggle.state || (_available && valid);
+    NSString *provider = _selection.provider;
+    NSString *error = _errors[provider];
+    BOOL valid = [self choice:_selection.key] != nil && !error;
+    if (!valid && !error && [provider isEqual:@"Ollama"]) error = @"Choose an installed Ollama chat model.";
+    _save.enabled = !_toggle.state || valid;
+    _note.textColor = error ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
+    _note.stringValue = error ?: [NSString stringWithFormat:@"Selected   %@   ·   %@",provider,_selection.model];
+    _note.maximumNumberOfLines = 1;
+    _note.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _privacy.stringValue = [provider isEqual:@"Ollama"] ?
+        @"Only when you ask, Glance sends up to five captions and your instructions to Ollama on this Mac. Instructions clear on quit. No audio is sent." :
+        [NSString stringWithFormat:@"When you ask, %@ receives up to five captions and your instructions using your CLI sign-in. Text may be retained. Instructions clear on quit. No audio is sent.",provider];
 }
-- (void)controlTextDidChange:(NSNotification *)notification { [self validate]; }
-- (void)comboBoxSelectionDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self validate]; });
-}
-- (void)refresh {
-    NSString *provider = _provider.title;
-    BOOL local = [provider isEqual:@"Ollama"];
-    _privacy.stringValue = local ?
-        @"Only when you ask, Glance sends up to five captions and your instructions to Ollama on this Mac. Choose a local chat model. No audio is sent." :
-        [NSString stringWithFormat:@"Only when you ask, Glance sends up to five captions and your instructions to %@ using your existing sign-in. Text may leave your Mac and be retained by the provider. No audio is sent.",provider];
-    NSUInteger request = ++_generation;
-    _available = NO;
-    _models.enabled = NO;
-    [_models removeAllItems];
-    _models.stringValue = @"";
-    _note.stringValue = @"Looking for models…";
-    _note.textColor = NSColor.secondaryLabelColor;
-    [self validate];
-    loadReplyModels(provider, ^(NSArray *models, NSString *error) {
-        if (request != self.generation) return;
-        self.available = !error;
-        self.note.textColor = error ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
-        self.note.stringValue = error ?: (local ? @"Installed chat models" : @"Choose a model or enter its ID.");
-        [self.models addItemsWithObjectValues:models];
-        self.models.enabled = !error;
-        self.models.editable = !local;
-        ReplyModel *saved = ReplyModel.current;
-        NSString *name = [saved.provider isEqual:provider] && saved.model.length ? saved.model : models.firstObject;
-        if (!local || [models containsObject:name]) self.models.stringValue = name ?: @"";
-        else if (models.count) self.note.stringValue = @"Saved model missing. Choose another.";
-        [self validate];
-    });
+- (void)controlTextDidChange:(NSNotification *)notification { [self reloadList:YES]; }
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+    if (command == @selector(cancelOperation:) && _search.stringValue.length) {
+        _search.stringValue = @"";
+        [self reloadList:YES];
+        return YES;
+    }
+    if (!_visible.count) return NO;
+    if (command == @selector(insertNewline:) && _search.stringValue.length) {
+        if (![[_visible valueForKey:@"key"] containsObject:_selection.key])
+            [self pick:_visible.firstObject];
+        _search.stringValue = @"";
+        [self reloadList:YES];
+        return YES;
+    }
+    if (command != @selector(moveDown:) && command != @selector(moveUp:)) return NO;
+    NSUInteger index = [[_visible valueForKey:@"key"] indexOfObject:_selection.key];
+    if (index == NSNotFound) index = command == @selector(moveUp:) ? _visible.count-1 : 0;
+    else if (command == @selector(moveDown:)) index = MIN(index+1,_visible.count-1);
+    else if (index) index--;
+    [self pick:_visible[index]];
+    [_list scrollRectToVisible:NSMakeRect(0,32*index,1,32)];
+    return YES;
 }
 - (void)apply {
     [self validate];
     if (!_save.enabled) return;
     ReplyModel *model = ReplyModel.current;
     model.enabled = _toggle.state;
-    if (_models.stringValue.length) {
-        model.provider = _provider.title;
-        model.model = _models.stringValue;
+    model.favorites = _favorites;
+    if ([self choice:_selection.key] && !_errors[_selection.provider]) {
+        model.provider = _selection.provider;
+        model.model = _selection.model;
+        model.effort = self.effort;
+        model.fast = _selection.supportsFast && [_fast containsObject:_selection.key];
     }
     model.instructions = _instructions.stringValue;
     [model save];

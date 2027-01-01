@@ -1,4 +1,5 @@
 #import "ReplyModel.m"
+#import "ReplyCatalog.m"
 #import "CopilotSettings.m"
 #import "ReplyLine.m"
 #import "Surface.m"

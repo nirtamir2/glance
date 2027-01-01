@@ -58,7 +58,11 @@ Open **Copilot** in the menu bar, turn on **Suggest replies**, choose a provider
 
 Glance holds the question while transcription continues. The reply appears as it arrives. Click the finished mint reply to copy it. A checkmark briefly replaces the arrow, and the reply stays open. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Click the arrow again, press **⌥⌘A** or press **Esc** to dismiss and catch up. You can also hold **⌥⌘A** and release to dismiss. A manual pause stays paused. Suggestions never speak, send a message or become part of your transcript.
 
-Copilot is off by default. Choose an installed local chat model in **Ollama**, or sign in to the **Codex** or **Claude Code** CLI and choose a model. While captions or a preview are active, Glance prepares the selected provider without sending any conversation text. Only a reply request shares the current phrase, up to four earlier phrases and your optional instructions. Cloud providers can retain this text and apply usage limits or charges. Glance never sends audio to a model. It remembers your provider and model, and discards instructions on quit. Replies can be inaccurate or visible while sharing your screen. Check them before speaking.
+Copilot is off by default. Glance uses your existing **Codex**, **Claude Code**, **Cursor** or **OpenCode** CLI sign-in. You can also choose a local chat model installed in **Ollama**. Glance reads model lists from the providers and available T3 Code caches. Credentials stay with each CLI.
+
+Search by name or enter a CLI model ID. OpenCode uses `provider/model`. Star a model to add it to **Favorites**. While the picker is open, use **⌘1** through **⌘9** to select a favorite, then click **Save**. Choose a reasoning level where supported. Codex **Fast mode** is optional and may cost more.
+
+While captions or a preview are active, Glance prepares the selected provider without sending any conversation text. Only a reply request shares the current phrase, up to four earlier phrases and your optional instructions. Cloud providers can retain this text and apply usage limits or charges. Glance never sends audio to a model. It remembers your provider and model, and discards instructions on quit. Replies can be inaccurate or visible while sharing your screen. Check them before speaking.
 
 ### Privacy and limitations
 

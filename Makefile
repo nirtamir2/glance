@@ -28,12 +28,13 @@ build/Glance.icns: site/glance.svg scripts/icon.swift
 	swift scripts/icon.swift
 	iconutil -c icns build/Glance.iconset
 
-$(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance.icns scripts/licenses.sh THIRD_PARTY.md assets/Silero-LICENSE.txt assets/languages.json LICENSE Makefile
+$(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance.icns scripts/licenses.sh THIRD_PARTY.md assets/Silero-LICENSE.txt assets/languages.json $(wildcard assets/Providers/*) LICENSE Makefile
 	mkdir -p $(RES)
 	rm -f $(RES)/*.tzf
 	rm -rf $(RES)/opus
 	cp mac/Info.plist $(APP)/Contents/
 	cp build/Glance.icns assets/languages.json .deps/models/silero_vad.onnx .deps/models/tinylid.bin $(RES)/
+	cp -R assets/Providers $(RES)/
 	bash scripts/licenses.sh
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)

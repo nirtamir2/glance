@@ -3,7 +3,9 @@
 // Preferences are explicit. No model is selected or contacted on launch.
 @interface ReplyModel : NSObject
 @property(copy) NSString *provider, *model, *instructions;
-@property BOOL enabled;
+@property(copy) NSString *effort;
+@property(copy) NSArray<NSString *> *favorites;
+@property BOOL enabled, fast;
 + (instancetype)current;
 - (void)save;
 @end
@@ -20,8 +22,20 @@ typedef void (^ReplyCompletion)(NSString *answer, NSString *error);
 
 void showCopilotSettings(void);
 void copilotSettingsChanged(void);
-void loadReplyModels(NSString *provider, void (^done)(NSArray<NSString *> *models, NSString *note));
+@interface ReplyChoice : NSObject
+@property(copy) NSString *provider, *model, *name;
+@property(copy) NSArray<NSString *> *efforts;
+@property BOOL supportsFast;
+@property(readonly) NSString *key;
++ (instancetype)provider:(NSString *)provider model:(NSString *)model name:(NSString *)name;
+@end
+
+NSArray<NSString *> *replyProviders(void);
+BOOL validReplyID(NSString *provider, NSString *model);
+void loadReplyModels(NSString *provider, void (^done)(NSArray<ReplyChoice *> *models, NSString *note));
+void loadOllamaModels(void (^done)(NSArray<NSString *> *models, NSString *note));
 NSString *replyExecutable(NSString *provider);
+NSMutableDictionary *replyEnvironment(NSString *path);
 
 @interface ReplyButton : NSButton
 @property BOOL active;

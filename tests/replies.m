@@ -26,6 +26,120 @@ static void clickReplyRow(ReplyRow *row) {
     if (up) [panel sendEvent:up];
 }
 
+// Cache entries may come from several CLIs with the same model ID.
+static void testReplyCatalog(void) {
+    NSMutableArray<ReplyChoice *> *items = NSMutableArray.array;
+    addReplyModels(items,@"Codex",@[
+        @{@"slug":@"ignored",@"visibility":@"hide"},@{@"slug":@"-flag"},@{@"slug":NSNull.null},
+        @{@"slug":@"example",@"display_name":@"Example",@"supported_reasoning_levels":@[@{@"effort":@"low"}]}]);
+    addReplyModels(items,@"Codex",@[@{@"slug":@"example",@"name":@"Friendly name",@"capabilities":@{
+        @"optionDescriptors":@[
+            @{@"id":@"reasoningEffort",@"options":@[@{@"id":@"low"},@{@"id":@"medium"}]},
+            @{@"id":@"serviceTier",@"options":@[@{@"id":@"priority"}]}]}}]);
+    ReplyChoice *item = items.firstObject;
+    NSCAssert(items.count == 1 && item.supportsFast && [item.name isEqual:@"Friendly name"] &&
+              [item.efforts isEqual:(@[@"low",@"medium"])],@"Merge provider capabilities without duplicates");
+    NSCAssert(validReplyID(@"OpenCode",@"provider/my-model") && !validReplyID(@"OpenCode",@"missing-provider") &&
+              !validReplyID(@"Other",@"default") && !validReplyID(@"Claude Code",@"--dangerous") &&
+              validReplyID(@"Ollama",@"qwen:1.5b"),@"Only supported providers and model identifiers");
+}
+
+static void testModelPicker(void) {
+    CopilotSettings *settings = CopilotSettings.new;
+    [settings showWindow:nil];
+    for (int i=0;!settings.visible.count && i<30;i++) pumpReplyEvents();
+    NSCAssert(settings.save.enabled && [settings.selection.model isEqual:@"test-model"] &&
+              [[settings.visible valueForKey:@"model"] containsObject:@"default"],@"Preserve custom selection");
+    settings.search.stringValue = @"new-model-7";
+    [settings reloadList:YES];
+    NSCAssert(settings.visible.count == 1 && [settings.visible.firstObject.model isEqual:@"new-model-7"],@"Custom model ID");
+    [settings pick:settings.visible.firstObject];
+    NSButton *star = settings.list.subviews.lastObject;
+    [star performClick:nil];
+    NSCAssert([settings.favorites containsObject:@"Codex|new-model-7"],@"Favorite by provider and ID");
+    [settings switchTab:settings.rail.subviews[2]];
+    for (int i=0;!settings.visible.count && i<30;i++) pumpReplyEvents();
+    settings.search.stringValue = @"HAIKU";
+    [settings reloadList:YES];
+    NSCAssert([[settings.visible valueForKey:@"model"] containsObject:@"haiku"],@"Search names and IDs without case");
+    [settings pick:settings.visible.firstObject];
+    NSCAssert([settings.selection.provider isEqual:@"Claude Code"],@"Provider follows the selected model");
+    [settings.list.subviews[1] performClick:nil];
+    NSCAssert([settings pickFavorite:0] && [settings.selection.model isEqual:@"new-model-7"] &&
+              settings.visible.count == 2 && ![settings pickFavorite:8],@"Quick switch across providers");
+    [settings refresh];
+    [settings switchTab:settings.rail.subviews[2]];
+    for (int i=0;!settings.visible.count && i<30;i++) pumpReplyEvents();
+    NSCAssert([settings.visible.firstObject.provider isEqual:@"Claude Code"],@"Late loads preserve the active tab");
+    [settings switchTab:settings.rail.subviews[1]];
+    pumpReplyEvents();
+    snap(settings.window.contentView,@"build/copilot-settings.png");
+    [settings close];
+    NSCAssert([ReplyModel.current.model isEqual:@"test-model"] && !ReplyModel.current.favorites.count,
+              @"Cancel leaves active model and favorites untouched");
+}
+
+static void testProviderTransports(NSString *fixture) {
+    NSString *script = @"#!/bin/sh\n"
+        "case \"$*\" in *private-question*) exit 8;; esac\n"
+        "if [ \"$1\" = acp ]; then\n"
+        "    case \"$OPENCODE_CONFIG_CONTENT\" in *deny*) ;; *) exit 9;; esac\n"
+        "    while IFS= read -r line; do\n"
+        "        case \"$line\" in\n"
+        "            *initialize*) echo '{\"id\":1,\"result\":{}}';;\n"
+        "            *session*/new*) echo '{\"id\":2,\"result\":{\"sessionId\":\"fresh\"}}';;\n"
+        "            *set_model*demo*answer*|*demo*answer*set_model*) echo '{\"id\":3,\"result\":{}}';;\n"
+        "            *private-question*)\n"
+        "                echo '{\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Answer\"}}}}'\n"
+        "                echo '{\"id\":4,\"result\":{\"stopReason\":\"end_turn\"}}'\n"
+        "                exit 0;;\n"
+        "            *) exit 6;;\n"
+        "        esac\n"
+        "    done\n"
+        "fi\n"
+        "case \"$*\" in *\"--mode ask --sandbox enabled\"*\"--model label\"*) ;; *) exit 5;; esac\n"
+        "case \"$(cat)\" in *private-question*) ;; *) exit 4;; esac\n"
+        "echo '{\"type\":\"assistant\",\"timestamp_ms\":1,\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Answer\"}]}}'\n"
+        "echo '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Answer\"}]}}'\n"
+        "echo '{\"type\":\"result\",\"subtype\":null,\"result\":\"Answer\"}'\n";
+    NSCAssert([script writeToFile:fixture atomically:NO encoding:NSUTF8StringEncoding error:nil],@"Provider fixture");
+    for (NSString *provider in @[@"OpenCode",@"Cursor"]) {
+        ReplyModel *model = ReplyModel.new;
+        model.enabled = YES;
+        model.provider = provider;
+        model.model = [provider isEqual:@"OpenCode"] ? @"demo/answer" : @"label";
+        __block NSString *partial, *answer, *failure;
+        ReplyRequest *request = [ReplyRequest requestForModel:model];
+        [request start:@"private-question" language:@"English" progress:^(NSString *text) {
+            partial = text;
+        } completion:^(NSString *text, NSString *error) {
+            answer = text;
+            failure = error;
+        }];
+        for (int i=0;!answer && !failure && i<40;i++) pumpReplyEvents();
+        NSCAssert(!failure && [partial isEqual:@"Answer"] && [answer isEqual:partial],
+                  @"%@ streams the selected model without duplicate text",provider);
+        [request cancel];
+    }
+
+    NSString *limited = @"#!/bin/sh\nread -r line\n"
+        "echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"You have hit your 5-hour limit. private-question\"}'\n";
+    NSCAssert([limited writeToFile:fixture atomically:NO encoding:NSUTF8StringEncoding error:nil],@"Quota fixture");
+    ReplyModel *claude = ReplyModel.new;
+    claude.enabled = YES;
+    claude.provider = @"Claude Code";
+    claude.model = @"haiku";
+    ReplyRequest *request = [ReplyRequest requestForModel:claude];
+    __block NSString *failure;
+    [request start:@"private-question" language:@"English" progress:nil completion:^(NSString *text, NSString *error) {
+        failure = error;
+    }];
+    for (int i=0;!failure && i<40;i++) pumpReplyEvents();
+    NSCAssert([failure containsString:@"usage limit"] && ![failure containsString:@"private-question"],
+              @"Report quota separately from sign-in without echoing provider output");
+    [request cancel];
+}
+
 static void testReplies(void) {
     // Split the first character across HTTP/pipe reads, then coalesce two events.
     ReplyStream *stream = ReplyStream.new;
@@ -41,6 +155,9 @@ static void testReplies(void) {
     ReplyModel *model = ReplyModel.current;
     model.provider = @"Codex";
     model.model = @"test-model";
+    model.favorites = @[];
+    model.effort = @"low";
+    model.fast = NO;
     model.enabled = NO;
     LanguageChoice *choice = LanguageChoice.current;
     [choice chooseSource:@"es"];
@@ -73,8 +190,8 @@ static void testReplies(void) {
         "    case \"$line\" in\n"
         "        *initialize\\\"*) echo '{\"id\":1,\"result\":{}}';;\n"
         "        *config*/read*) echo '{\"id\":2,\"result\":{\"config\":{\"mcp_servers\":{\"dummy\":{}}}}}';;\n"
-        "        *thread*start*dummy*|*dummy*thread*start*) echo '{\"id\":3,\"result\":{\"thread\":{\"id\":\"t\"}}}';;\n"
-        "        *jueves*)\n"
+        "        *thread*start*dummy*|*dummy*thread*start*) case \"$line\" in *priority*) ;; *) exit 8;; esac; echo '{\"id\":3,\"result\":{\"thread\":{\"id\":\"t\"}}}';;\n"
+        "        *jueves*) case \"$line\" in *medium*) ;; *) exit 9;; esac\n"
         "            echo '{\"method\":\"item/started\",\"params\":{\"threadId\":\"t\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"phase\":\"final_answer\"}}}'\n"
         "            echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t\",\"itemId\":\"other\",\"delta\":\"hidden\"}}'\n"
         "            echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"t\",\"itemId\":\"m\",\"delta\":\"¿A qué hora\"}}'\n"
@@ -86,18 +203,12 @@ static void testReplies(void) {
     NSCAssert([script writeToFile:fixture atomically:YES encoding:NSUTF8StringEncoding error:nil],@"Write fixture");
     [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions:@0700} ofItemAtPath:fixture error:nil];
     replyTestPath = fixture;
+    model.fast = YES;
+    model.effort = @"medium";
     [ReplyRequest prepare:model];
     ReplyRequest *prepared = standby;
-    CopilotSettings *settings = CopilotSettings.new;
-    [settings.provider selectItemWithTitle:@"Codex"];
-    settings.toggle.state = YES;
-    [settings refresh];
-    pumpReplyEvents();
-    NSCAssert(settings.save.enabled && [settings.models.objectValues containsObject:@"default"],@"Choose a CLI model");
-    [settings.window orderFront:nil];
-    pumpReplyEvents();
-    snap(settings.window.contentView,@"build/copilot-settings.png");
-    [settings.window orderOut:nil];
+    testReplyCatalog();
+    testModelPicker();
     gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),true,0);
     CGFloat top = NSMaxY(panel.frame);
     CGFloat y = NSMinY(panel.frame)+NSMaxY(original.superview.frame);
@@ -191,6 +302,7 @@ static void testReplies(void) {
     finishTranslation = nil;
     NSCAssert(!meaning,@"Stale fallback is ignored");
     NSCAssert(!sampleReady && !suggestKey && !escapeKey,@"Shortcuts released after preview");
+    testProviderTransports(fixture);
     [NSFileManager.defaultManager removeItemAtPath:fixture error:nil];
     replyTestPath = nil;
     NSCAssert(!standby,@"No provider left running after preview");

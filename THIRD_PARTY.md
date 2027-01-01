@@ -11,3 +11,5 @@ The MIT license in this repository covers Glance. Each bundled component keeps i
 The build downloads unmodified snapshots pinned in scripts/deps.sh and scripts/models.py. Checksums refer to the uncompressed resources. The app downloads additional packs using the pinned revisions in assets/languages.json. The original model weights are not stored in the Git repository.
 
 The distributed Mac app includes [Sparkle](https://sparkle-project.org/) 2.11.2 for signed software updates. Its MIT license and third-party notices are included in `Contents/Resources/Licenses/Sparkle.txt`.
+
+The Copilot provider icons come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.107.0. The MIT license is bundled in `Contents/Resources/Providers/LICENSE`.

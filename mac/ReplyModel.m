@@ -11,20 +11,24 @@
         model.provider = saved[@"provider"] ?: (replyExecutable(@"Codex") ? @"Codex" :
             replyExecutable(@"Claude Code") ? @"Claude Code" : @"Ollama");
         model.model = saved[@"model"] ?: @"";
-        model.enabled = [saved[@"enabled"] boolValue] && model.model.length;
+        model.enabled = [saved[@"enabled"] boolValue] && validReplyID(model.provider,model.model);
+        model.effort = saved[@"effort"] ?: ([model.provider isEqual:@"Codex"] ? @"low" : @"");
+        model.fast = [saved[@"fast"] boolValue] && [model.provider isEqual:@"Codex"];
+        model.favorites = saved[@"favorites"] ?: @[];
     });
     return model;
 }
 - (void)save {
     // Instructions may include personal context. Keep them in memory only.
-    [NSUserDefaults.standardUserDefaults setObject:@{@"provider":_provider,@"model":_model,@"enabled":@(_enabled)}
+    [NSUserDefaults.standardUserDefaults setObject:@{@"provider":_provider,@"model":_model,@"enabled":@(_enabled),
+        @"effort":_effort ?: @"",@"fast":@(_fast),@"favorites":_favorites ?: @[]}
         forKey:@"Copilot"];
 }
 @end
 
 static NSArray *binFolders(void) {
     return @[@"~/.local/bin",@"~/.codex/packages/standalone/current/bin",@"/opt/homebrew/bin",
-             @"/usr/local/bin",@"~/.npm-global/bin",@"~/.bun/bin",@"~/.volta/bin"];
+             @"/usr/local/bin",@"~/.npm-global/bin",@"~/.bun/bin",@"~/.volta/bin",@"~/.opencode/bin"];
 }
 
 #ifdef GLANCE_TEST
@@ -34,13 +38,21 @@ NSString *replyExecutable(NSString *provider) {
 #ifdef GLANCE_TEST
     return replyTestPath;
 #endif
-    NSString *name = @{@"Codex":@"codex", @"Claude Code":@"claude"}[provider];
+    NSString *name = @{@"Codex":@"codex", @"Claude Code":@"claude",
+                       @"OpenCode":@"opencode", @"Cursor":@"cursor-agent"}[provider];
     if (!name) return nil;
     for (NSString *dir in binFolders()) {
         NSString *path = [dir.stringByExpandingTildeInPath stringByAppendingPathComponent:name];
         if ([NSFileManager.defaultManager isExecutableFileAtPath:path]) return path;
     }
     return nil;
+}
+
+NSMutableDictionary *replyEnvironment(NSString *path) {
+    NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
+    env[@"PATH"] = [NSString stringWithFormat:@"%@:/opt/homebrew/bin:/usr/local/bin:%@",
+        path.stringByDeletingLastPathComponent,env[@"PATH"] ?: @"/usr/bin:/bin"];
+    return env;
 }
 
 static NSDictionary *readObject(NSData *data) {
@@ -82,42 +94,20 @@ static NSURLSessionDataTask *ollama(NSDictionary *body, LocalModelSession *strea
     return task;
 }
 
-void loadReplyModels(NSString *provider, void (^done)(NSArray<NSString *> *, NSString *)) {
-    if ([provider isEqual:@"Ollama"]) {
-        ollama(nil, nil, ^(NSDictionary *obj) {
-            NSMutableArray *models = NSMutableArray.array;
-            NSArray *tags = obj[@"models"];
-            if ([tags isKindOfClass:NSArray.class]) for (NSDictionary *entry in tags) {
-                if (![entry isKindOfClass:NSDictionary.class]) continue;
-                NSString *name = entry[@"name"];
-                if (![name isKindOfClass:NSString.class] || !name.length || entry[@"remote_host"] ||
-                    [name localizedCaseInsensitiveContainsString:@"embed"] ||
-                    [name localizedCaseInsensitiveContainsString:@"cloud"]) continue;
-                [models addObject:name];
-            }
-            done(models, !obj ? @"Start Ollama on this Mac, then refresh." :
-                 !models.count ? @"Install a chat model in Ollama, then refresh." : nil);
-        });
-        return;
-    }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        BOOL codex = [provider isEqual:@"Codex"];
-        NSArray *files = codex ? @[@"~/.codex/models_cache.json",@"~/.t3/caches/codex.json"] :
-                                  @[@"~/.t3/caches/claudeAgent.json"];
-        NSMutableOrderedSet *models = [NSMutableOrderedSet orderedSetWithObject:@"default"];
-        for (NSString *file in files) {
-            NSArray *rows = readObject([NSData dataWithContentsOfFile:file.stringByExpandingTildeInPath])[@"models"];
-            if (![rows isKindOfClass:NSArray.class]) continue;
-            for (NSDictionary *row in rows) {
-                if (![row isKindOfClass:NSDictionary.class] || [row[@"visibility"] isEqual:@"hide"]) continue;
-                NSString *slug = row[@"slug"];
-                if ([slug isKindOfClass:NSString.class] && slug.length) [models addObject:slug];
-            }
+void loadOllamaModels(void (^done)(NSArray<NSString *> *, NSString *)) {
+    ollama(nil, nil, ^(NSDictionary *obj) {
+        NSMutableArray *models = NSMutableArray.array;
+        NSArray *tags = obj[@"models"];
+        if ([tags isKindOfClass:NSArray.class]) for (NSDictionary *entry in tags) {
+            if (![entry isKindOfClass:NSDictionary.class]) continue;
+            NSString *name = entry[@"name"];
+            if (![name isKindOfClass:NSString.class] || !name.length || entry[@"remote_host"] ||
+                [name localizedCaseInsensitiveContainsString:@"embed"] ||
+                [name localizedCaseInsensitiveContainsString:@"cloud"]) continue;
+            [models addObject:name];
         }
-        if (!codex) [models addObjectsFromArray:@[@"haiku",@"sonnet",@"opus"]];
-        NSString *error = replyExecutable(provider) ? nil :
-            [NSString stringWithFormat:@"Install and sign in to %@, then refresh.",provider];
-        dispatch_async(dispatch_get_main_queue(), ^{ done(models.array,error); });
+        done(models, !obj ? @"Start Ollama on this Mac, then refresh." :
+             !models.count ? @"Install a chat model in Ollama, then refresh." : nil);
     });
 }
 
@@ -171,7 +161,7 @@ static NSString *firstLine(NSString *text) {
 static ReplyRequest *standby;
 
 @implementation ReplyRequest {
-    NSString *_provider, *_model, *_instructions, *_thread, *_item, *_prompt, *_partial;
+    NSString *_provider, *_model, *_effort, *_instructions, *_thread, *_item, *_prompt, *_partial;
     NSTask *_process;
     NSFileHandle *_input;
     dispatch_queue_t _writer;
@@ -179,13 +169,15 @@ static ReplyRequest *standby;
     NSTimer *_deadline;
     ReplyProgress _progress;
     ReplyCompletion _completion;
-    BOOL _closed;
+    BOOL _closed, _fast, _modelReady;
 }
 
 // A standby has no captions or instructions. Take it exactly once, so
 // successive clicks never share conversational context.
 + (void)prepare:(ReplyModel *)model {
+    NSString *effort = model.effort ?: @"";
     if (model.enabled && standby && !standby->_closed &&
+        [standby->_effort isEqual:effort] && standby->_fast == model.fast &&
         [standby->_model isEqual:model.model] && [standby->_provider isEqual:model.provider]) return;
     [standby cancel];
     standby = nil;
@@ -193,6 +185,8 @@ static ReplyRequest *standby;
     standby = ReplyRequest.new;
     standby->_provider = model.provider.copy;
     standby->_model = model.model.copy;
+    standby->_effort = effort.copy;
+    standby->_fast = model.fast;
     if ([model.provider isEqual:@"Ollama"]) {
         standby->_network = ollama(@{@"model":model.model,@"messages":@[],@"stream":@NO}, nil, nil);
     } else {
@@ -234,6 +228,10 @@ static ReplyRequest *standby;
 }
 
 - (void)failed {
+    if ([_provider isEqual:@"Cursor"]) {
+        [self finish:nil error:@"Check your Cursor model and sign in with cursor-agent login."];
+        return;
+    }
     [self finish:nil error:[_provider isEqual:@"Ollama"] ? @"Check that Ollama and your model are available." :
         [NSString stringWithFormat:@"Check %@ sign-in and model in Copilot settings.",_provider]];
 }
@@ -257,8 +255,15 @@ static ReplyRequest *standby;
 
 - (void)sendTurnIfReady {
     if (!_prompt || !_thread) return;
-    [self send:@{@"id":@4,@"method":@"turn/start",@"params":@{@"threadId":_thread,@"effort":@"low",
-        @"input":@[@{@"type":@"text",@"text":_prompt}]}}];
+    NSArray *input = @[@{@"type":@"text",@"text":_prompt}];
+    if ([_provider isEqual:@"OpenCode"]) {
+        if (!_modelReady) return;
+        [self send:@{@"jsonrpc":@"2.0",@"id":@4,@"method":@"session/prompt",
+                     @"params":@{@"sessionId":_thread,@"prompt":input}}];
+    } else {
+        [self send:@{@"id":@4,@"method":@"turn/start",@"params":@{@"threadId":_thread,
+            @"effort":_effort.length ? _effort : @"low",@"input":input}}];
+    }
     _prompt = nil;
 }
 
@@ -286,6 +291,7 @@ static ReplyRequest *standby;
             @"environments":@[],@"baseInstructions":@"Suggest a spoken reply. Never use tools.",
             @"config":@{@"mcp_servers":disabled,@"project_doc_max_bytes":@0,@"web_search":@"disabled"}} mutableCopy];
         if (![_model isEqual:@"default"]) params[@"model"] = _model;
+        if (_fast) params[@"serviceTier"] = @"priority";
         [self send:@{@"id":@3,@"method":@"thread/start",@"params":params}];
     } else if ([identifier isEqual:@3]) {
         _thread = event[@"result"][@"thread"][@"id"];
@@ -306,18 +312,72 @@ static ReplyRequest *standby;
     }
 }
 
+// OpenCode uses the Agent Client Protocol. A new session is ready only
+// after it has acknowledged the selected provider/model pair.
+- (void)openCodeEvent:(NSDictionary *)event {
+    NSNumber *identifier = event[@"id"];
+    NSString *method = event[@"method"];
+    if (method && identifier) {
+        [self send:@{@"jsonrpc":@"2.0",@"id":identifier,
+                     @"error":@{@"code":@(-32601),@"message":@"Unsupported request"}}];
+        return;
+    }
+    if (event[@"error"]) { [self failed]; return; }
+    NSDictionary *result = event[@"result"];
+    if ([identifier isEqual:@1]) {
+        [self send:@{@"jsonrpc":@"2.0",@"id":@2,@"method":@"session/new",
+                     @"params":@{@"cwd":_process.currentDirectoryURL.path,@"mcpServers":@[]}}];
+    } else if ([identifier isEqual:@2]) {
+        _thread = result[@"sessionId"];
+        if (![_thread isKindOfClass:NSString.class] || !_thread.length) { [self failed]; return; }
+        if (![_model isEqual:@"default"]) {
+            [self send:@{@"jsonrpc":@"2.0",@"id":@3,@"method":@"session/set_model",
+                         @"params":@{@"sessionId":_thread,@"modelId":_model}}];
+            return;
+        }
+        _modelReady = YES;
+        [self sendTurnIfReady];
+    } else if ([identifier isEqual:@3]) {
+        _modelReady = YES;
+        [self sendTurnIfReady];
+    } else if ([method isEqual:@"session/update"] && [event[@"params"][@"sessionId"] isEqual:_thread]) {
+        NSDictionary *update = event[@"params"][@"update"];
+        if ([update[@"sessionUpdate"] isEqual:@"agent_message_chunk"] && [update[@"content"][@"type"] isEqual:@"text"])
+            [self append:update[@"content"][@"text"]];
+    } else if ([identifier isEqual:@4]) {
+        if ([result[@"stopReason"] isEqual:@"end_turn"]) [self finish:_partial error:nil];
+        else [self failed];
+    }
+}
+
 - (void)receive:(NSDictionary *)event {
     if (_closed) return;
     if (!event) { [self failed]; return; }
     if ([_provider isEqual:@"Codex"]) {
         [self codexEvent:event];
-    } else if ([_provider isEqual:@"Claude Code"]) {
-        if ([event[@"type"] isEqual:@"stream_event"]) {
+    } else if ([_provider isEqual:@"OpenCode"]) {
+        [self openCodeEvent:event];
+    } else if ([_provider isEqual:@"Claude Code"] || [_provider isEqual:@"Cursor"]) {
+        if ([_provider isEqual:@"Cursor"] && [event[@"type"] isEqual:@"assistant"] &&
+            event[@"timestamp_ms"] && !event[@"model_call_id"]) {
+            // Cursor repeats accumulated text in its untimed final message.
+            for (NSDictionary *block in event[@"message"][@"content"])
+                if ([block[@"type"] isEqual:@"text"]) [self append:block[@"text"]];
+        } else if ([event[@"type"] isEqual:@"stream_event"]) {
             NSDictionary *delta = event[@"event"][@"delta"];
             if ([delta[@"type"] isEqual:@"text_delta"]) [self append:delta[@"text"]];
         } else if ([event[@"type"] isEqual:@"result"]) {
-            if ([event[@"is_error"] boolValue]) [self failed];
-            else [self finish:event[@"result"] error:nil];
+            NSString *result = event[@"result"];
+            if ([event[@"is_error"] isEqual:@YES] || ([event[@"subtype"] isKindOfClass:NSString.class] &&
+                [event[@"subtype"] hasPrefix:@"error"])) {
+                // Provider errors can echo the prompt. Display only recognized categories.
+                if ([result isKindOfClass:NSString.class] && ([result localizedCaseInsensitiveContainsString:@"rate limit"] ||
+                    [result localizedCaseInsensitiveContainsString:@"usage limit"] ||
+                    ([result localizedCaseInsensitiveContainsString:@"hit your"] &&
+                     [result localizedCaseInsensitiveContainsString:@"limit"]))) {
+                    [self finish:nil error:[NSString stringWithFormat:@"%@ usage limit reached. Try later or switch providers.",_provider]];
+                } else [self failed];
+            } else [self finish:result error:nil];
         }
     } else {
         if (event[@"error"]) { [self failed]; return; }
@@ -350,7 +410,14 @@ static ReplyRequest *standby;
         [_network cancel];
         _network = ollama(@{@"model":_model,@"messages":@[@{@"role":@"user",@"content":prompt}],
                             @"stream":@YES,@"think":@NO,@"options":@{@"num_predict":@120}},self.stream,nil);
-    } else if ([_provider isEqual:@"Codex"]) {
+    } else if ([_provider isEqual:@"Cursor"]) {
+        NSFileHandle *input = _input;
+        dispatch_async(_writer, ^{
+            [input writeData:[prompt dataUsingEncoding:NSUTF8StringEncoding] error:nil];
+            [input closeAndReturnError:nil];
+        });
+        _input = nil;
+    } else if ([_provider isEqual:@"Codex"] || [_provider isEqual:@"OpenCode"]) {
         _prompt = prompt;
         [self sendTurnIfReady];
     } else {
@@ -362,14 +429,24 @@ static ReplyRequest *standby;
     NSString *path = replyExecutable(_provider);
     if (!path) { _closed = YES; return; }
     BOOL codex = [_provider isEqual:@"Codex"];
-    NSMutableArray *args = codex ?
-        [@[@"app-server",@"--disable",@"shell_tool",@"--disable",@"unified_exec",@"--disable",@"apps",
+    BOOL openCode = [_provider isEqual:@"OpenCode"];
+    NSMutableArray *args;
+    if (codex) {
+        args = [@[@"app-server",@"--disable",@"shell_tool",@"--disable",@"unified_exec",@"--disable",@"apps",
            @"--disable",@"plugins",@"--disable",@"hooks",@"--disable",@"memories",@"-c",@"agents.enabled=false",
-           @"-c",@"web_search=\"disabled\"",@"-c",@"notify=[]"] mutableCopy] :
-        [@[@"-p",@"--input-format",@"stream-json",@"--output-format",@"stream-json",@"--verbose",
+           @"-c",@"web_search=\"disabled\"",@"-c",@"notify=[]"] mutableCopy];
+    } else if (openCode) {
+        args = [@[@"acp"] mutableCopy];
+    } else if ([_provider isEqual:@"Cursor"]) {
+        args = [@[@"-p",@"--mode",@"ask",@"--sandbox",@"enabled",@"--output-format",@"stream-json",
+                   @"--stream-partial-output"] mutableCopy];
+    } else {
+        args = [@[@"-p",@"--input-format",@"stream-json",@"--output-format",@"stream-json",@"--verbose",
            @"--include-partial-messages",@"--no-session-persistence",@"--tools",@"",@"--strict-mcp-config",
            @"--setting-sources",@"",@"--disable-slash-commands",@"--system-prompt",@"Suggest a spoken reply. Never use tools."] mutableCopy];
-    if (!codex && ![_model isEqual:@"default"]) [args addObjectsFromArray:@[@"--model",_model]];
+        if (_effort.length) [args addObjectsFromArray:@[@"--effort",_effort]];
+    }
+    if (!codex && !openCode && ![_model isEqual:@"default"]) [args addObjectsFromArray:@[@"--model",_model]];
     // A fresh working directory, no shell interpolation and no call text in ps.
     NSURL *dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
     if (![NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:NO
@@ -381,9 +458,14 @@ static ReplyRequest *standby;
     task.executableURL = [NSURL fileURLWithPath:path];
     task.currentDirectoryURL = dir;
     task.arguments = args;
-    NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
-    env[@"PATH"] = [NSString stringWithFormat:@"%@:/opt/homebrew/bin:/usr/local/bin:%@",
-        path.stringByDeletingLastPathComponent,env[@"PATH"] ?: @"/usr/bin:/bin"];
+    NSMutableDictionary *env = replyEnvironment(path);
+    if (openCode) {
+        env[@"OPENCODE_DB"] = [dir.path stringByAppendingPathComponent:@"glance.db"];
+        env[@"OPENCODE_DISABLE_AUTOUPDATE"] = @"true";
+        env[@"OPENCODE_DISABLE_MODELS_FETCH"] = @"true";
+        env[@"OPENCODE_DISABLE_CLAUDE_CODE"] = @"true";
+        env[@"OPENCODE_CONFIG_CONTENT"] = @"{\"permission\":{\"*\":\"deny\"},\"share\":\"disabled\"}";
+    }
     task.environment = env;
     NSPipe *inPipe = NSPipe.pipe, *outPipe = NSPipe.pipe;
     // Cancelling while the CLI starts can close stdin before the write.
@@ -401,6 +483,8 @@ static ReplyRequest *standby;
     _writer = dispatch_queue_create("glance.reply.input",DISPATCH_QUEUE_SERIAL);
     if (codex) [self send:@{@"id":@1,@"method":@"initialize",@"params":@{
         @"clientInfo":@{@"name":@"glance",@"version":@"1"},@"capabilities":@{@"experimentalApi":@YES}}}];
+    if (openCode) [self send:@{@"jsonrpc":@"2.0",@"id":@1,@"method":@"initialize",
+                              @"params":@{@"protocolVersion":@1,@"clientCapabilities":@{}}}];
     ReplyStream *stream = self.stream;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         for (;;) @autoreleasepool {
