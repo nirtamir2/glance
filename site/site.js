@@ -3,6 +3,29 @@ document.querySelector('.download').addEventListener('click', () => {
   document.querySelector('.meta').textContent = 'Open Glance.dmg and drag Glance to Applications.'
 })
 
+const copy = document.querySelector('.copy')
+const copied = document.querySelector('.copied')
+let copyTimer
+copy.onclick = async () => {
+  const command = document.querySelector('.brew code')
+  clearTimeout(copyTimer)
+  copied.textContent = ''
+  try {
+    await navigator.clipboard.writeText(command.textContent)
+    copy.classList.add('ok')
+    copied.textContent = 'Copied'
+  } catch {
+    // Without clipboard access, leave the command selected for a manual copy.
+    copy.classList.remove('ok')
+    getSelection().selectAllChildren(command)
+    copied.textContent = 'Command selected. Press Command-C to copy.'
+  }
+  copyTimer = setTimeout(() => {
+    copy.classList.remove('ok')
+    copied.textContent = ''
+  }, 2000)
+}
+
 const screenView = document.querySelector('#screen')
 const captions = document.querySelector('.captions')
 const buttons = document.querySelectorAll('[data-place]')

@@ -50,17 +50,24 @@ p {color:var(--sub); margin:0; line-height:1.55}
 .try {color:#e7e6f4; background:#ffffff09; box-shadow:inset 0 0 0 1px #ffffff21; width:170px}
 .try small {font-size:12px; color:#b2b0c9; font-variant-numeric:tabular-nums}
 .try svg {color:var(--lilac); width:14px}
+.brew {display:flex; justify-content:center; align-items:center; gap:4px; margin-bottom:4px}
+.copy {display:grid; place-items:center; width:32px; height:32px; border-radius:8px; color:#a6a6b6}
+.copy svg {width:15px; height:15px}
+.copy .done,.copy.ok g {display:none}
+.copy.ok {color:var(--lilac)}
+.copy.ok .done {display:inline}
+.copied {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 .meta,.install,.demo-note {font-size:12px; color:var(--sub)}
 .meta,.install {display:inline-block}
 .meta span,.install span {padding:0 3px; color:#848293}
 .install:before {content:""; display:inline-block; vertical-align:-2px; height:11px; margin:0 9px; border-left:1px solid #ffffff33}
-.install a,.demo-note a,figcaption a,details a {color:#d5d2ed; text-decoration-color:#8d87b077}
+.demo-note a,figcaption a,details a {color:#d5d2ed; text-decoration-color:#8d87b077}
 
 /* The camera housing is part of the screen. The wider black strip and the
    text panel share a width, so switching positions never reflows the words. */
 .preview {scroll-margin-top:30px; overflow-x:clip; display:flow-root}
 .stage {
-  width:min(82%,clamp(566px,110svh - 305px,804px)); margin:auto;
+  width:min(82%,clamp(566px,110svh - 330px,804px)); margin:auto;
   position:relative; isolation:isolate; padding-bottom:clamp(14px,2.6vw,27px);
 }
 .stage:before {
@@ -246,7 +253,6 @@ li:before {
 .keys {gap:4px}
 kbd {display:inline-grid; place-items:center; min-width:23px; height:23px; border-radius:6px; border:1px solid #34353e; border-bottom-width:2px; background:#1a1b21; color:#c6c6d3; font:500 13px -apple-system,BlinkMacSystemFont,sans-serif}
 li p,details p {font-size:15px; margin-top:8px}
-.brew {font-size:13px; color:#a6a6b6}
 code {font:12px ui-monospace,Menlo,monospace; color:#c6c6d3; overflow-wrap:anywhere}
 figure {margin:0; position:relative; display:grid; justify-items:center; isolation:isolate}
 figure:before {
@@ -269,7 +275,7 @@ footer span {gap:6px}
 footer a {text-decoration:none; color:#d5d5e0}
 
 @media (hover:hover) and (pointer:fine) {
-  nav a:hover,footer a:hover,.install a:hover,summary:hover {color:var(--lilac)}
+  nav a:hover,footer a:hover,.copy:hover,summary:hover {color:var(--lilac)}
   .download:hover {background:#fff}
   .play:hover {background:#d7d2ff}
   .try:hover {border-color:#777486; background-color:#ffffff12}
@@ -279,20 +285,24 @@ footer a {text-decoration:none; color:#d5d5e0}
 .download:active {background:#d0d0dc}
 .play:active {background:#9f98e7}
 @media (prefers-reduced-motion:no-preference) {
-  .pointer :is(.download,.try,.play,.tabs button,#toggle) {transition:transform 160ms var(--ease-out)}
-  .pointer :is(.download,.try,.play,.tabs button,#toggle):active {transform:scale(.97)}
+  .pointer :is(.download,.try,.copy,.play,.tabs button,#toggle) {transition:transform 160ms var(--ease-out)}
+  .pointer :is(.download,.try,.copy,.play,.tabs button,#toggle):active {transform:scale(.97)}
   .pointer #toggle span:after {transition:transform 160ms var(--ease-out)}
   .pointer .moving .captions {transition:transform 250ms var(--ease-in-out)}
   .pointer .moving[data-mode=notch] .crown {transition:opacity 160ms var(--ease-out)}
 }
 @media (prefers-reduced-motion:reduce) {
-  .pointer :is(.download,.try,.play,.tabs button,#toggle) {transition:color 160ms ease,background-color 160ms ease}
+  .pointer :is(.download,.try,.copy,.play,.tabs button,#toggle) {transition:color 160ms ease,background-color 160ms ease}
 }
 @media(min-width:761px) and (max-height:820px) {
   header {padding:10px 0}
   .intro {padding:26px 16px}
   .intro p {font-size:18px; margin:12px auto 18px}
   .intro p br {display:none}
+}
+/* A phone or tablet can't run the command. */
+@media (hover:none) and (pointer:coarse) {
+  .brew {display:none}
 }
 @media(max-width:1040px) {
   .tabs button {padding:8px 10px; gap:6px; font-size:13px}
