@@ -100,6 +100,8 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     }
 }
 
+enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
+
 @implementation Recognizer {
     tinyasr_models *models[2];
     tinyasr_session *stream;
@@ -109,8 +111,25 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     NSInteger previousLanguage, firstGuess;
     NSString *terms;
     double committedThrough;
-    NSMutableData *pending;
+    NSMutableData *pending, *probe;
+    NSUInteger probeStart, received, decodedThrough;
+    NSString *mismatch;
+    BOOL triedIdentifier, hasOpenWords;
     void (^emit)(BOOL, NSUInteger, NSString *);
+}
+
+- (BOOL)loadIdentifier {
+    if (!triedIdentifier) {
+        triedIdentifier = YES;
+        NSData *lid = [NSData dataWithContentsOfFile:resource(@"tinylid.bin")];
+        NSData *vad = [NSData dataWithContentsOfFile:resource(@"silero_vad.onnx")];
+        identifier = tinylid_load(lid.bytes,lid.length);
+        if (identifier && tinylid_set_vad(identifier,vad.bytes,vad.length)) {
+            tinylid_free(identifier);
+            identifier = NULL;
+        }
+    }
+    return identifier != NULL;
 }
 
 - (instancetype)initWithLanguage:(NSUInteger)language output:(void (^)(BOOL, NSUInteger, NSString *))output {
@@ -132,11 +151,8 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         if (!models[i]) return nil;
         tinyasr_set_threads(models[i], 3);
     }
-    if (language == 2) {
-        NSData *lid = [NSData dataWithContentsOfFile:resource(@"tinylid.bin")];
-        NSData *vad = [NSData dataWithContentsOfFile:vadPath];
-        identifier = tinylid_load(lid.bytes, lid.length);
-        if (!identifier || tinylid_set_vad(identifier,vad.bytes,vad.length)) return nil;
+    if (automatic) {
+        if (![self loadIdentifier]) return nil;
         pending = NSMutableData.data;
     } else if (![self begin:language]) return nil;
     return self;
@@ -146,6 +162,8 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     char error[512] = {};
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
+    hasOpenWords = NO;
+    received = decodedThrough = 0;
     stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
     if (stream && terms.length) tinyasr_session_set_context(stream,NULL,NULL,terms.UTF8String,0);
     return stream != NULL;
@@ -159,15 +177,110 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         BOOL final = [event[@"type"] isEqual:@"commit"];
         if (!final && ![event[@"type"] isEqual:@"partial"]) continue;
         NSString *line = captionWords(event,final,&committedThrough);
+        // A growing streaming tail can be entirely phonetic guesses. Use
+        // the full pass's word times, even when an older sentence stays open.
+        NSArray *open = event[@"open"];
+        hasOpenWords = open.count > 0;
+        double end = MAX(committedThrough,[open.lastObject[@"end"] doubleValue]);
+        decodedThrough = MAX(decodedThrough,(NSUInteger)llround(end*SpeechRate));
         if (line.length) emit(final, source, [line copy]);
     }
 }
 
-- (void)flush {
+- (void)closeStream {
     if (!stream) return;
     [self events:tinyasr_session_finish(stream)];
     tinyasr_session_free(stream);
     stream = NULL;
+}
+
+- (void)resetProbe {
+    probe.length = probeStart = 0;
+    mismatch = nil;
+}
+
+- (void)flush {
+    [self closeStream];
+    [self resetProbe];
+}
+
+// Skip the language identifier during silence. After two strong votes,
+// accept weaker evidence to stay suspended than to enter that state.
+- (NSString *)foreignSpeech:(const float *)pcm count:(NSUInteger)n {
+    NSUInteger i = 0;
+    while (i < n && fabsf(pcm[i]) < .005f) i++;
+    if (i == n || ![self loadIdentifier]) return nil;
+    char code[32] = {};
+    float confidence = 0;
+    if (tinylid_detect(identifier,pcm,n,automatic ? "en,he" : NULL,code,sizeof(code),&confidence) != 1 ||
+        confidence < (stream ? .70f : .40f)) return nil;
+    NSString *guess = [NSString stringWithUTF8String:code];
+    NSString *base = speechBase(guess) ?: guess;
+    return [base isEqual:speechBase(speechCodes()[source])] ? nil : base;
+}
+
+- (void)replayProbeIn:(NSUInteger)language {
+    if (![self begin:language]) return;
+    received = probe.length/sizeof(float);
+    [self events:tinyasr_session_push(stream,probe.bytes,received)];
+}
+
+// Keep at most two windows. While decoding, the votes must be disjoint.
+// Once suspended, check a rolling two seconds once per second, keeping
+// the overlap for the first word back. Stop also checks a short last turn.
+- (void)checkProbeEnding:(BOOL)ending {
+    NSUInteger n = probe.length/sizeof(float);
+    NSUInteger offset = stream || ending ? probeStart : 0;
+    NSUInteger window = automatic ? SpeechRate*3/2 : 2*SpeechRate;
+    if (n <= offset || (!ending && n-offset < window)) return;
+    const float *pcm = probe.bytes;
+    NSString *other = [self foreignSpeech:pcm+offset count:n-offset];
+    if (stream) {
+        if (other && [other isEqual:mismatch]) {
+            // Finish an earlier real sentence, never a tail of guesses alone.
+            if (hasOpenWords) [self closeStream];
+            else { tinyasr_session_free(stream); stream = NULL; }
+            if (automatic) {
+                previousLanguage = [other isEqual:@"he"];
+                [self replayProbeIn:previousLanguage];
+            }
+        } else if (received >= decodedThrough + StallLimit) {
+            // Also bound inconclusive identification or a missing detector.
+            [self closeStream];
+            [self begin:source];
+        } else if (other) {
+            // A different foreign language starts a fresh pair of votes.
+            [probe replaceBytesInRange:NSMakeRange(0,offset*sizeof(float)) withBytes:NULL length:0];
+            probeStart = n-offset;
+            mismatch = other;
+            return;
+        }
+    } else if (!other) [self replayProbeIn:source];
+    if (!stream && !automatic && !ending) {
+        probeStart = SpeechRate;
+        [probe replaceBytesInRange:NSMakeRange(0,(n-probeStart)*sizeof(float)) withBytes:NULL length:0];
+        return;
+    }
+    [self resetProbe];
+}
+
+- (void)decode:(const float *)pcm count:(NSUInteger)n {
+    if (!probe) probe = NSMutableData.data;
+    [probe appendBytes:pcm length:n*sizeof(float)];
+    if (stream) {
+        received += n;
+        [self events:tinyasr_session_push(stream,pcm,n)];
+        // Remove only audio covered by the full pass. Keeping the tail
+        // lets Auto replay a switch from its onset, even without a pause.
+        NSUInteger held = probe.length/sizeof(float);
+        NSUInteger remaining = received - MIN(received,decodedThrough);
+        if (remaining < held) {
+            [probe replaceBytesInRange:NSMakeRange(0,(held-remaining)*sizeof(float)) withBytes:NULL length:0];
+            mismatch = nil;
+            probeStart = 0;
+        }
+    }
+    [self checkProbeEnding:NO];
 }
 
 // In bilingual mode keep the beginning of a turn until we have enough speech
@@ -189,7 +302,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         }
         if ([self begin:language]) {
             previousLanguage = language;
-            [self events:tinyasr_session_push(stream,pending.bytes,n)];
+            [self decode:pending.bytes count:n];
         }
     }
     checkingAgain = NO;
@@ -197,8 +310,14 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 }
 
 - (void)feed:(const float *)pcm count:(NSUInteger)n {
-    if (!identifier) {
-        [self events:tinyasr_session_push(stream,pcm,n)];
+    if (!automatic) {
+        while (n) {
+            // When catching up after a busy tap, still evaluate short windows.
+            NSUInteger block = MIN(n,SpeechRate/10);
+            [self decode:pcm count:block];
+            pcm += block;
+            n -= block;
+        }
         return;
     }
     while (n) {
@@ -206,7 +325,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         float peak = 0;
         for (NSUInteger i=0; i<block; i++) peak = fmaxf(peak, fabsf(pcm[i]));
         quiet = peak < 0.005 ? quiet + block : 0;
-        if (stream) [self events:tinyasr_session_push(stream,pcm,block)];
+        if (stream) [self decode:pcm count:block];
         else {
             [pending appendBytes:pcm length:block*sizeof(float)];
             NSUInteger samples = checkingAgain ? 24000 : 16000;
@@ -221,6 +340,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 
 - (void)finish {
     if (pending.length) [self routeEnding:YES];
+    if (!automatic && !stream) [self checkProbeEnding:YES];
     [self flush];
 }
 - (void)dealloc {

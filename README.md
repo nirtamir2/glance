@@ -34,6 +34,8 @@ Reblood and Glance share this plain-text list at `~/Library/Application Support/
 
 The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. When the language is uncertain, Glance listens for up to half a second longer before switching. A close call keeps the previous language. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
 
+If recognition stalls, Glance checks two short stretches of audio on this Mac. If both point to the other language in Auto, Glance can switch even without a pause. With a specific language selected, Glance skips that speech and checks once a second for your language to return. Your selection stays fixed. A few draft words may appear before Glance catches a mismatch.
+
 In the menu bar, choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
 
 Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. Translation choices depend on the input. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.

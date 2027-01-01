@@ -23,8 +23,17 @@ if say -v '?' | grep '^Carmit ' >/dev/null; then
   say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/he.wav "אנחנו יכולים לשלוח את זה ביום שישי, אם הלקוח יאשר."
   "$app" --smoke build/he.wav he | tee build/he.txt
   grep -q 'שישי' build/he.txt
+  # Continuous Hebrew used to grow an English decoder without a single
+  # commit. Resume on the first English words, even without a quiet gap.
+  say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/other.wav \
+    "שלום לכולם. היום נדבר על התוכנית החדשה של החברה. אנחנו צריכים לסיים את הפרויקט עד סוף החודש, ולכן חשוב שכולם יעדכנו את המשימות שלהם. אחרי ההפסקה נעבור על השאלות שלכם ונחליט מה הצעדים הבאים."
   python3 - <<'PY'
 import wave
+with wave.open("build/resume.wav","wb") as out:
+    out.setparams((1,2,16000,0,"NONE","not compressed"))
+    for name in ("other","other","en"):
+        with wave.open("build/"+name+".wav","rb") as source:
+            out.writeframes(source.readframes(source.getnframes()))
 with wave.open("build/both.wav","wb") as out:
     out.setparams((1,2,16000,0,"NONE","not compressed"))
     for name in ("en","he","en"):
@@ -32,6 +41,11 @@ with wave.open("build/both.wav","wb") as out:
             out.writeframes(source.readframes(source.getnframes()))
         out.writeframes(bytes(32000))
 PY
+  "$app" --smoke build/resume.wav en he | tee build/resume.txt
+  grep -qi '^en.*I said 15' build/resume.txt
+  grep -qi '^en.*50' build/resume.txt
+  test "$(grep -ci '^en.*I said' build/resume.txt)" -eq 1
+  if grep -q '^he' build/resume.txt; then exit 1; fi
   "$app" --smoke build/both.wav auto he | tee build/auto.txt
   awk -F '\t' '$1=="en" && !stage { stage=1 }
                $1=="he" && stage==1 { stage=2 }
