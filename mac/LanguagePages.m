@@ -1,144 +1,248 @@
 #import "MenuPage.h"
 
-// Keep edits local until the user confirms the displayed download total.
-@interface LanguageSetup ()
-@property LanguageChoice *draft;
-@property NSPopUpButton *languages, *targets;
-@property NSSwitch *translate;
-@property NSTextField *speechSize, *translationSize, *hint;
-@property MenuAction *download;
+@interface ListView : NSView
 @end
-
-@implementation LanguageSetup
-- (void)loadView {
-    [self makeView:390];
-    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(14,326,50,50);
-    [self.view addSubview:icon];
-    [self text:_firstLaunch ? @"Choose a language" : @"Set up captions" frame:NSMakeRect(70,350,258,23) size:18 color:0xf3f3f6];
-    [self text:_firstLaunch ? @"1 of 2  ·  Works offline after download" : @"Works offline after the first download." frame:NSMakeRect(70,330,270,17) size:12 color:0xadadba];
-    [self divider:311];
-
-    [self text:@"Spoken language" frame:NSMakeRect(17,275,180,19) size:13 color:0xf3f3f6];
-    _speechSize = [self text:@"" frame:NSMakeRect(205,276,130,17) size:12 color:0xc4bfff];
-    _speechSize.alignment = NSTextAlignmentRight;
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(16,237,322,30)];
-    [_languages setAccessibilityLabel:@"Spoken language"];
-    [self fillMenu:_languages codes:speechCodes() spoken:YES];
-
-    [self text:@"Translate captions" frame:NSMakeRect(17,196,150,19) size:13 color:0xf3f3f6];
-    _translationSize = [self text:@"" frame:NSMakeRect(160,197,123,17) size:12 color:0xadadba];
-    _translationSize.alignment = NSTextAlignmentRight;
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(296,193,40,25)];
-    [_translate setAccessibilityLabel:@"Translate captions"];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(16,158,322,30)];
-    [_targets setAccessibilityLabel:@"Translate to"];
-    for (NSControl *control in @[_languages,_translate,_targets]) {
-        control.target = self;
-        control.action = @selector(change:);
-        [self.view addSubview:control];
-    }
-    _hint = [self text:@"" frame:NSMakeRect(17,130,321,18) size:12 color:0xadadba];
-    [self divider:112];
-    _download = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(18,54,318,42) action:Toggle];
-    _download.action = @selector(confirm:);
-    _download.keyEquivalent = @"\r";
-    MenuAction *skip = [self button:@"Set up later" symbol:@"clock" frame:NSMakeRect(110,11,134,32) action:Language];
-    skip.action = @selector(skip:);
-    _draft = LanguageChoice.new;
-    [_draft chooseSource:LanguageChoice.current.source];
-    _draft.target = LanguageChoice.current.target;
-    _translate.state = LanguageChoice.current.enabled;
-    [_languages selectItemAtIndex:[_languages indexOfItemWithRepresentedObject:_draft.source]];
-    [self change:_languages];
-}
-
-- (void)change:(NSControl *)sender {
-    if (sender == _languages) {
-        NSString *target = _draft.target;
-        [_draft chooseSource:_languages.selectedItem.representedObject];
-        NSArray *targets = _draft.targets;
-        if ([targets containsObject:target]) _draft.target = target;
-        [self fillMenu:_targets codes:targets spoken:NO];
-        [_targets selectItemAtIndex:[_targets indexOfItemWithRepresentedObject:_draft.target]];
-    }
-    _draft.enabled = _targets.enabled = _translate.state == NSControlStateValueOn;
-    _draft.target = _targets.selectedItem.representedObject;
-    uint64_t speech = downloadBytes(_draft.speechPacks);
-    uint64_t translation = downloadBytes(_draft.translationPacks);
-    _speechSize.stringValue = speech ? packSize(speech) : @"Downloaded";
-    _translationSize.stringValue = !_draft.enabled ? @"Optional" : !translation ? @"Downloaded" :
-        [@"+" stringByAppendingString:packSize(translation)];
-    _hint.stringValue = !_draft.enabled ? @"You can add translation later in the menu bar." :
-        translation ? @"Start captions while translation downloads." : @"Translation is ready to use offline.";
-    _download.title = speech + translation ?
-        [@"Download & continue · " stringByAppendingString:packSize(speech+translation)] : @"Continue";
-    _download.symbol = speech + translation ? @"arrow.down.circle" : @"checkmark.circle";
-    _download.needsDisplay = YES;
-}
-- (void)confirm:(id)sender { self.finish(_draft); }
-- (void)skip:(id)sender { self.finish(nil); }
-@end
-
-// Keep the second step visible while speech downloads. Translation can
-// continue after the user explicitly starts listening.
-@interface AudioSetup ()
-@property NSTextField *progress;
-@property MenuAction *primary;
-@end
-
-@implementation AudioSetup
-- (void)loadView {
-    [self makeView:390];
-    NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(14,326,50,50);
-    [self.view addSubview:icon];
-    [self text:@"Caption Mac audio" frame:NSMakeRect(70,350,258,23) size:18 color:0xf3f3f6];
-    [self text:@"2 of 2  ·  Audio stays on your Mac" frame:NSMakeRect(70,330,270,17) size:12 color:0xadadba];
-    [self divider:311];
-    NSArray *steps = @[
-        @[@"speaker.wave.2", @"Play something", @"Try a video, podcast or call on your Mac."],
-        @[@"lock.shield", @"Allow system audio", @"Start captions, then click Allow if asked."],
-        @[@"captions.bubble", @"Find Glance in the menu bar", @"Use the captions icon to stop or start again."]
-    ];
-    CGFloat y = 274;
-    for (NSArray *step in steps) {
-        NSImageView *symbol = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:step[0] accessibilityDescription:nil]];
-        symbol.frame = NSMakeRect(19,y-9,24,24);
-        symbol.contentTintColor = [NSColor colorWithSRGBRed:.77 green:.75 blue:1 alpha:1];
-        [self.view addSubview:symbol];
-        [self text:step[1] frame:NSMakeRect(56,y,286,19) size:14 color:0xf3f3f6];
-        [self text:step[2] frame:NSMakeRect(56,y-20,286,18) size:12 color:0xbcbcc8];
-        y -= 58;
-    }
-    [self divider:117];
-    _progress = [self text:@"" frame:NSMakeRect(18,88,318,18) size:12 color:0xc4bfff];
-    _progress.lineBreakMode = NSLineBreakByTruncatingTail;
-    _primary = [self button:@"" symbol:@"" frame:NSMakeRect(18,39,318,42) action:Toggle];
-    _primary.action = @selector(start:);
-    MenuAction *later = [self button:@"Go to settings" symbol:@"slider.horizontal.3" frame:NSMakeRect(94,4,166,30) action:Language];
-    later.action = @selector(later:);
-}
-- (void)refresh:(LanguageDownload *)download error:(NSString *)error {
-    BOOL ready = speechReady();
-    _primary.title = ready ? @"Start captions" : download ? @"Cancel download" : @"Retry download";
-    _primary.symbol = ready ? @"play.fill" : download ? @"xmark.circle" : @"arrow.clockwise";
-    _primary.needsDisplay = YES;
-    _progress.stringValue = ready && download ? @"Captions ready · Downloading translation…" :
-        download ? download.status ?: @"Downloading…" :
-        error ? (ready ? @"Captions ready · Translation failed" : @"Download failed · Check your connection") :
-        ready ? [speechName(LanguageChoice.current.source) stringByAppendingString:@" captions ready"] : @"Download paused";
-    _progress.toolTip = _primary.toolTip = error;
-    [_primary setAccessibilityHelp:_progress.stringValue];
-}
-- (void)start:(id)sender { self.finish(YES); }
-- (void)later:(id)sender { self.finish(NO); }
-@end
-
-@interface PackList : NSView
-@end
-@implementation PackList
+@implementation ListView
 - (BOOL)isFlipped { return YES; }
+@end
+
+@interface LanguageRow : MenuAction
+@property NSString *code, *native, *detail;
+@property BOOL several;
+@end
+
+@implementation LanguageRow
+- (void)drawRect:(NSRect)dirty {
+    BOOL on = self.state == NSControlStateValueOn;
+    if (self.enabled && (self.hovered || self.highlighted)) {
+        [[NSColor colorWithWhite:1 alpha:self.highlighted ? .13 : .065] setFill];
+        [roundBox(NSInsetRect(self.bounds,6,1),7) fill];
+    }
+    CGFloat mid = NSMidY(self.bounds), right = NSMaxX(self.bounds)-18;
+    NSRect mark = NSMakeRect(16,mid-9,18,18);
+    if (on) {
+        [rgb(self.enabled ? 0xb9b3ff : 0x6b6890) setFill];
+        [roundBox(mark,_several ? 5.5 : 9) fill];
+        drawSymbol(@"checkmark",rgb(0x19172a),NSInsetRect(mark,4,4));
+    } else {
+        [rgb(0x5b5b66) setStroke];
+        [roundBox(NSInsetRect(mark,.5,.5),_several ? 5 : 8.5) stroke];
+    }
+    if (_detail.length) {
+        NSDictionary *small = typeStyle(11.5,NSFontWeightRegular,rgb(0x9a9aa6));
+        CGFloat width = ceil([_detail sizeWithAttributes:small].width);
+        [_detail drawAtPoint:NSMakePoint(right-width,mid-7) withAttributes:small];
+        right -= width+12;
+    }
+    NSDictionary *strong = typeStyle(13,on ? NSFontWeightSemibold : NSFontWeightRegular,rgb(self.enabled ? 0xf3f3f6 : 0x8c8d9a));
+    CGFloat x = 44, width = MIN(right-x,ceil([self.title sizeWithAttributes:strong].width));
+    [self.title drawWithRect:NSMakeRect(x,mid-8.5,width+1,17)
+        options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine attributes:strong];
+    x += width+8;
+    if (_native.length && right-x > 24)
+        [_native drawWithRect:NSMakeRect(x,mid-7.5,right-x,16)
+            options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine
+            attributes:typeStyle(12,NSFontWeightRegular,rgb(0x8e8e9b))];
+}
+- (void)setState:(NSControlStateValue)state { [super setState:state]; self.needsDisplay = YES; }
+@end
+
+@interface LanguageList ()
+@property NSScrollView *scroll;
+@property NSMutableArray<LanguageRow *> *rows;
+@end
+
+@implementation LanguageList
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _enabled = YES;
+    _rows = NSMutableArray.array;
+    CGFloat w = NSWidth(frame), h = NSHeight(frame);
+    _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(16,h-30,w-32,28)];
+    _search.placeholderString = @"Search languages";
+    _search.controlSize = NSControlSizeLarge;
+    _search.font = [NSFont systemFontOfSize:13];
+    _search.delegate = self;
+    _search.target = self;
+    _search.action = @selector(pickFirst:);
+    _search.sendsWholeSearchString = YES;
+    [_search setAccessibilityLabel:_search.placeholderString];
+    [self addSubview:_search];
+    _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,w,h-38)];
+    _scroll.drawsBackground = NO;
+    _scroll.hasVerticalScroller = YES;
+    _scroll.autohidesScrollers = YES;
+    _scroll.scrollerStyle = NSScrollerStyleOverlay;
+    [self addSubview:_scroll];
+    return self;
+}
+
+- (CGFloat)addHeading:(NSString *)title to:(NSView *)list y:(CGFloat)y {
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    label.textColor = rgb(0x9a9aa6);
+    label.frame = NSMakeRect(16,y+8,260,16);
+    [list addSubview:label];
+    return y+28;
+}
+
+- (void)reload {
+    NSString *query = [_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSMutableArray *rest = _codes.mutableCopy, *top = NSMutableArray.array;
+    for (NSString *code in _suggested) if ([_codes containsObject:code]) [top addObject:code];
+    if (query.length) {
+        // Names that start with the text come first: “rus” is Russian, then Belarusian.
+        NSMutableArray *starts = NSMutableArray.array, *contains = NSMutableArray.array;
+        for (NSString *code in _codes) {
+            NSUInteger found = NSNotFound;
+            for (NSString *name in @[_name(code),nativeName(code)])
+                found = MIN(found,[name localizedStandardRangeOfString:query].location);
+            if (found != NSNotFound) [found ? contains : starts addObject:code];
+        }
+        rest = [starts arrayByAddingObjectsFromArray:contains].mutableCopy;
+        [top removeAllObjects];
+    } else [rest removeObjectsInArray:top];
+
+    ListView *list = [[ListView alloc] initWithFrame:NSZeroRect];
+    CGFloat width = NSWidth(_scroll.bounds), y = 0;
+    [_rows removeAllObjects];
+    for (NSArray *section in @[top,rest]) {
+        if (!section.count) continue;
+        if (top.count) y = [self addHeading:section == top ? @"Suggested" : @"All languages" to:list y:y];
+        for (NSString *code in section) {
+            LanguageRow *row = [[LanguageRow alloc] initWithFrame:NSMakeRect(0,y,width,34)];
+            row.code = code;
+            row.title = _name(code);
+            row.native = [nativeName(code) localizedCaseInsensitiveCompare:row.title] == NSOrderedSame ? @"" : nativeName(code);
+            row.several = _several;
+            row.bordered = NO;
+            row.target = self;
+            row.action = @selector(picked:);
+            [row setButtonType:NSButtonTypePushOnPushOff];
+            [row setAccessibilityRole:_several ? NSAccessibilityCheckBoxRole : NSAccessibilityRadioButtonRole];
+            [list addSubview:row];
+            [_rows addObject:row];
+            y += 34;
+        }
+    }
+    if (!_rows.count) {
+        NSTextField *none = [NSTextField labelWithString:[NSString stringWithFormat:@"No language matches “%@”",query]];
+        none.font = [NSFont systemFontOfSize:13];
+        none.textColor = rgb(0xadadba);
+        none.alignment = NSTextAlignmentCenter;
+        none.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        none.frame = NSMakeRect(16,40,width-32,18);
+        [list addSubview:none];
+    }
+    list.frame = NSMakeRect(0,0,width,MAX(y+6,NSHeight(_scroll.bounds)));
+    _scroll.documentView = list;
+    [self refresh];
+}
+
+- (void)refresh {
+    for (LanguageRow *row in _rows) {
+        row.state = _chosen(row.code) ? NSControlStateValueOn : NSControlStateValueOff;
+        row.detail = _detail ? _detail(row.code) : nil;
+        row.enabled = _enabled;
+        row.needsDisplay = YES;
+        NSString *name = row.native.length ? [NSString stringWithFormat:@"%@, %@",row.title,row.native] : row.title;
+        [row setAccessibilityLabel:row.detail.length ? [NSString stringWithFormat:@"%@, %@",name,row.detail] : name];
+    }
+}
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = _search.enabled = enabled;
+    [self refresh];
+}
+- (void)picked:(LanguageRow *)row {
+    _pick(row.code);
+    [self refresh];
+}
+- (void)controlTextDidChange:(NSNotification *)note { [self reload]; }
+// Return picks the first match, so a language is a few letters away.
+- (void)pickFirst:(id)sender {
+    if (!_search.stringValue.length || !_rows.count) return;
+    [self picked:_rows.firstObject];
+    [_search selectText:nil];
+}
+@end
+
+static NSArray *byName(NSArray *codes, NSString *(^name)(NSString *)) {
+    return [codes sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [name(a) localizedStandardCompare:name(b)];
+    }];
+}
+
+LanguageList *spokenList(NSRect frame) {
+    LanguageList *list = [[LanguageList alloc] initWithFrame:frame];
+    LanguageChoice *choice = LanguageChoice.current;
+    NSMutableArray *codes = speechCodes().mutableCopy;
+    [codes removeObject:@"auto"];
+    list.several = YES;
+    list.name = ^(NSString *code) { return speechName(code); };
+    list.codes = byName(codes,list.name);
+    NSMutableOrderedSet *top = [NSMutableOrderedSet orderedSetWithArray:choice.sources];
+    [top addObjectsFromArray:systemLanguages()];
+    [top addObjectsFromArray:@[@"en",@"es"]];
+    list.suggested = top.array;
+    list.chosen = ^BOOL(NSString *code) { return [choice.sources containsObject:code]; };
+    // Languages that share a pack cost nothing extra.
+    list.detail = ^NSString *(NSString *code) {
+        NSString *pack = speechPack(code);
+        if (packInstalled(pack)) return @"";
+        if (![choice.sources containsObject:code] && [choice.speechPacks containsObject:pack]) return @"Included";
+        return packSize(downloadBytes(@[pack]));
+    };
+    return list;
+}
+
+@interface LanguagesPage ()
+@property LanguageList *list;
+@property NSTextField *hint;
+@property MenuAction *done;
+@end
+
+@implementation LanguagesPage
+- (void)loadView {
+    [self makeView:500 title:@"Languages" back:self action:@selector(back:)];
+    _hint = [self text:@"" frame:NSMakeRect(17,424,320,17) size:12 color:0xadadba];
+    _list = spokenList(NSMakeRect(0,100,354,314));
+    __weak LanguagesPage *weakSelf = self;
+    _list.pick = ^(NSString *code) {
+        LanguageChoice *choice = LanguageChoice.current;
+        [choice changeSources:togglingLanguage(choice.sources,code)];
+        weakSelf.changed();
+        [weakSelf refresh];
+    };
+    [_list reload];
+    [self.view addSubview:_list];
+    [self divider:99];
+    _done = [self button:@"" symbol:@"" frame:NSMakeRect(18,48,318,40) action:Toggle];
+    _done.action = @selector(finish:);
+    _done.centered = YES;
+    _vocabulary = [self button:@"Vocabulary" symbol:@"text.book.closed" frame:NSMakeRect(13,10,118,30) action:Language];
+    _vocabulary.toolTip = @"Names and terms to spell correctly";
+    _downloads = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(180,10,162,30) action:Language];
+    [self refresh];
+}
+- (void)viewDidAppear {
+    [super viewDidAppear];
+    // A menu bar app has to be active before its popover can take typing.
+    [NSApp activate];
+    [self.view.window makeKeyWindow];
+    [self.view.window makeFirstResponder:_list.search];
+}
+- (void)refresh {
+    LanguageChoice *choice = LanguageChoice.current;
+    NSUInteger count = choice.sources.count;
+    _hint.stringValue = count == 1 ? @"Add every language you hear." :
+        count > 4 ? @"Detection works best with only the ones you need." : @"Glance switches between them as people speak.";
+    uint64_t bytes = downloadBytes(choice.packs);
+    _done.title = bytes ? [@"Download · " stringByAppendingString:packSize(bytes)] : @"Done";
+    _done.symbol = bytes ? @"arrow.down.circle" : @"checkmark";
+    _done.needsDisplay = YES;
+}
+- (void)back:(id)sender { self.finish(NO); }
+- (void)finish:(id)sender { self.finish(YES); }
 @end
 
 @interface Downloads ()
@@ -150,22 +254,16 @@
 
 @implementation Downloads
 - (void)loadView {
-    [self makeView:390];
-    MenuAction *back = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(11,333,32,37) action:Language];
-    [back setAccessibilityLabel:@"Back to Glance"];
-    back.action = @selector(back:);
-    [self text:@"Manage downloads" frame:NSMakeRect(49,350,285,23) size:18 color:0xf3f3f6];
-    _summary = [self text:@"" frame:NSMakeRect(49,330,285,17) size:12 color:0xadadba];
-    [self divider:311];
-    _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,92,354,211)];
+    [self makeView:390 title:@"Downloads" back:self action:@selector(back:)];
+    _summary = [self text:@"" frame:NSMakeRect(17,316,320,17) size:12 color:0xadadba];
+    [self divider:305];
+    _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,54,354,245)];
     _scroll.drawsBackground = NO;
     _scroll.hasVerticalScroller = YES;
     _scroll.autohidesScrollers = YES;
     [self.view addSubview:_scroll];
-    [self divider:84];
-    _note = [self text:@"" frame:NSMakeRect(16,54,322,18) size:12 color:0xadadba];
-    MenuAction *setup = [self button:@"Set up languages" symbol:@"plus.circle" frame:NSMakeRect(93,11,168,32) action:Language];
-    setup.action = @selector(setup:);
+    [self divider:47];
+    _note = [self text:@"" frame:NSMakeRect(17,16,320,18) size:12 color:0xadadba];
     [self reload];
 }
 
@@ -174,7 +272,7 @@
     _pending = nil;
     _note.toolTip = nil;
     _note.stringValue = @"You can download removed packs again.";
-    PackList *list = [[PackList alloc] initWithFrame:NSMakeRect(0,0,334,MAX(211,54*_packs.count))];
+    ListView *list = [[ListView alloc] initWithFrame:NSMakeRect(0,0,334,MAX(245,54*_packs.count))];
     uint64_t total = 0;
     for (NSUInteger i=0;i<_packs.count;i++) {
         NSString *pack = _packs[i], *name = packName(pack);
@@ -235,6 +333,5 @@
     }
     [self reload];
 }
-- (void)back:(id)sender { self.finish(NO); }
-- (void)setup:(id)sender { self.finish(YES); }
+- (void)back:(id)sender { self.finish(); }
 @end

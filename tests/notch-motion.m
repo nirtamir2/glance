@@ -29,13 +29,13 @@ static void testNotchMotion(void) {
         revealMenuAt(top,0);
     }
     NSRect frame = panel.frame;
-    gc_show(UTF8(@"Could we move"),UTF8(@""),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Could we move"),UTF8(@""),0,true,0,gc_now(),false,0,0);
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
         NSCAssert(NSWidth(surface.housing) == NSWidth(surface.canvas) &&
                   NSHeight(surface.housing) == NSHeight(surface.canvas)-notchBleed,@"Reduce Motion skips the morph");
     NSRect first = original.superview.frame;
     CALayer *mask = surface.layer.mask;
-    gc_show(UTF8(@"Could we move the meeting?"),UTF8(@"נוכל להזיז את הפגישה?"),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Could we move the meeting?"),UTF8(@"נוכל להזיז את הפגישה?"),0,true,0,gc_now(),false,0,0);
     NSCAssert(mask && surface.layer.mask == mask && NSEqualRects(first,original.superview.frame),
               @"Streaming into the opening preserves the transition and baseline");
     settleNotch();
@@ -49,7 +49,7 @@ static void testNotchMotion(void) {
     gc_quiet(0,true);
     NSCAssert(!panel.scrollEnabled && panel.ignoresMouseEvents && !hasPhrase,@"Release controls immediately");
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.08]];
-    gc_show(UTF8(@"New speech"),UTF8(@""),0,true,1,gc_now(),false,0);
+    gc_show(UTF8(@"New speech"),UTF8(@""),0,true,1,gc_now(),false,0,0);
     settleNotch();
     NSCAssert([original.stringValue isEqual:@"New speech"] && !translation.stringValue.length &&
               !body.hidden && panel.visible,@"A cancelled collapse cannot clear the new phrase");
@@ -71,8 +71,8 @@ static void testNotchMotion(void) {
     NSCAssert(panel.visible && !surface.layer.mask && [surface.languages isEqual:@"EN"],@"Instant shortcut start");
     post(Partial,0,@"One line");
     NSCAssert(gc_next().kind == Partial && !keyboardAction,@"Future speech can animate after a shortcut");
-    gc_show(UTF8(@"One line"),UTF8(@""),0,false,2,gc_now(),false,0);
-    gc_show(UTF8(@"One line"),UTF8(@""),1,false,2,gc_now(),false,0);
+    gc_show(UTF8(@"One line"),UTF8(@""),0,false,2,gc_now(),false,0,0);
+    gc_show(UTF8(@"One line"),UTF8(@""),1,false,2,gc_now(),false,0,0);
     NSCAssert(!surface.docked && !surface.layer.mask && !body.hidden && body.alphaValue==1,
               @"Switching placement mid-expansion restores the whole caption");
     gc_quiet(1,false);

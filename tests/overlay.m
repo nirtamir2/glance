@@ -18,6 +18,7 @@
 #import "SettingsPage.m"
 #import "QuickActions.m"
 #import "History.m"
+#import "Welcome.m"
 #import "Saving.h"
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
@@ -219,23 +220,23 @@ static void testFastSpeech(void) {
     testPhrases();
     testEchoWords();
     testScroll();
-    gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0);
-    gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0,0);
+    gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0,0);
     NSCAssert([translation.stringValue containsString:@"5"],@"Punctuation alone must not blink the translation");
-    gc_show(UTF8(@"Budget of 50."),UTF8(@""),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 50."),UTF8(@""),0,true,0,gc_now(),false,0,0);
     NSCAssert(!translation.stringValue.length,@"A changed number cannot leave stale Hebrew");
-    gc_show(UTF8(@"Budget of 50."),UTF8(@"תקציב של 50"),0,true,0,gc_now(),false,0);
-    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,500);
+    gc_show(UTF8(@"Budget of 50."),UTF8(@"תקציב של 50"),0,true,0,gc_now(),false,0,0);
+    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,500,0);
     NSCAssert(advance.valid && [original.stringValue isEqual:@"Budget of 50."] &&
               [translation.stringValue isEqual:@"תקציב של 50"],@"Keep the pair intact during correction");
     CFTimeInterval due = correctionDeadline;
-    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,480);
+    gc_show(UTF8(@"Budget of 60."),UTF8(@""),0,true,0,gc_now(),false,480,0);
     NSCAssert(due && due == correctionDeadline,@"Repeated drafts cannot extend a correction");
-    gc_show(UTF8(@"Budget of 60."),UTF8(@"תקציב של 60"),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 60."),UTF8(@"תקציב של 60"),0,true,0,gc_now(),false,0,0);
     NSCAssert(!advance && !correctionDeadline && [original.stringValue isEqual:@"Budget of 60."] &&
               [translation.stringValue isEqual:@"תקציב של 60"],@"Swap the corrected pair together");
-    gc_show(UTF8(@"Hello."),UTF8(@"שלום."),0,true,1,gc_now(),false,0);
-    gc_show(UTF8(@"Hello."),UTF8(@""),0,true,2,gc_now(),false,0);
+    gc_show(UTF8(@"Hello."),UTF8(@"שלום."),0,true,1,gc_now(),false,0,0);
+    gc_show(UTF8(@"Hello."),UTF8(@""),0,true,2,gc_now(),false,0,0);
     NSCAssert(!translation.stringValue.length,@"New phrases never inherit a translation");
     gc_hide();
     NSString *a = @"We originally planned to launch on Monday,";
@@ -245,15 +246,15 @@ static void testFastSpeech(void) {
     [events removeAllObjects];
     reviewState = CanPause|CanRewind;
     for (NSUInteger layout = 0; layout < 4; layout++) {
-        gc_show(UTF8(a),UTF8(@""),layout,true,0,stamp,false,300);
+        gc_show(UTF8(a),UTF8(@""),layout,true,0,stamp,false,300,0);
         NSRect frame = panel.frame, first = original.superview.frame, second = translation.superview.frame;
         NSCAssert(advance.valid && !timeout,@"No silence timeout while another phrase is queued");
         [advance fire];
         NSCAssert([events.lastObject[0] integerValue] == AdvancePhrase,@"One-shot timer advances");
         [events removeAllObjects];
-        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500);
+        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500,0);
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(original.superview.frame,first),@"No translation reflow");
-        gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0);
+        gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0,0);
         NSCAssert(![body.layer animationForKey:@"phrase"] && opacityAt(original,@"but") == 1,
                   @"A live phrase replaces the old pair at full contrast without overlap");
         NSCAssert(!advance && [original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
@@ -272,7 +273,7 @@ static void testFastSpeech(void) {
             revealMenuAt(center,0);
             NSCAssert(!panel.ignoresMouseEvents,@"Notch restored");
         }
-        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,true,0);
+        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,true,0,0);
         NSCAssert(!advance && !timeout && ![body.layer animationForKey:@"phrase"],@"Manual review holds still");
         NSCAssert(NSEqualRects(panel.frame,frame) && [original.stringValue isEqual:a] && [translation.stringValue isEqual:he],@"Review both lanes in place");
         if (!layout) {
@@ -285,9 +286,9 @@ static void testFastSpeech(void) {
             NSCAssert([events.lastObject[0] integerValue]==ReturnToLive,@"Live button");
             [events removeAllObjects];
         }
-        gc_show(UTF8(b),UTF8(@"אבל הלקוח ביקש לדחות את ההשקה ליום חמישי."),layout,true,1,stamp+3500,false,0);
+        gc_show(UTF8(b),UTF8(@"אבל הלקוח ביקש לדחות את ההשקה ליום חמישי."),layout,true,1,stamp+3500,false,0,0);
         NSCAssert(liveButton.hidden && timeout && !reading && opacityAt(original,@"client")==1,@"Return at full contrast");
-        gc_show(UTF8(@"שלום לכולם"),UTF8(@""),layout,false,2,stamp,false,0);
+        gc_show(UTF8(@"שלום לכולם"),UTF8(@""),layout,false,2,stamp,false,0,0);
         NSCAssert(original.alignment == NSTextAlignmentRight && !translation.stringValue.length,@"Hebrew source");
         gc_hide();
     }
@@ -403,7 +404,7 @@ static void testSavingRow(void) {
     NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saved to file"] && savedFile(),@"Show where the transcript is");
     updateControls(YES,NO,NO,YES,YES,0,2,YES,3,BothSources,CanPause|CanRewind);
     NSCAssert([controls.summary.stringValue isEqual:@"3 captions · Saving to file"],@"Live status");
-    NSCAssert([[controls.folder itemAtIndex:0].title isEqual:@"Meetings"] && controls.sources.frame.origin.y > NSMaxY(controls.languages.frame),
+    NSCAssert([[controls.folder itemAtIndex:0].title isEqual:@"Meetings"] && [controls.transcriptRow.value isEqual:@"Saved to Meetings"],
               @"Folder name and layout");
     snap(controls.view,@"build/saving.png");
     // A file in place of the folder fails for any user, including root.
@@ -411,11 +412,11 @@ static void testSavingRow(void) {
     [@"x" writeToFile:root atomically:YES encoding:NSUTF8StringEncoding error:nil];
     gc_save_row(1,2,gc_now(),false,UTF8(@"Lost folder."),UTF8(@""));
     NSCAssert(savingProblem().length && [controls.summary.stringValue hasSuffix:@"Not saved"] &&
-              [controls.saveLabel.stringValue isEqual:@"Couldn’t save"],@"A failed write is visible while captions continue");
+              [controls.transcriptRow.value isEqual:@"Couldn’t save"] && [controls.saveNote.stringValue hasPrefix:@"Couldn’t save"],@"A failed write is visible while captions continue");
     snap(controls.view,@"build/saving-failed.png");
     controls.autosave.state = NSControlStateValueOff;
     [controls toggleSaving:controls.autosave];
-    NSCAssert(!savingEnabled() && [controls.saveLabel.stringValue isEqual:@"Save to files"],@"Turned off");
+    NSCAssert(!savingEnabled() && [controls.transcriptRow.value isEqual:@"Not saved"],@"Turned off");
     [NSFileManager.defaultManager removeItemAtPath:root error:nil];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"TranscriptFolder"];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SaveTranscripts"];
@@ -424,6 +425,7 @@ static void testSavingRow(void) {
 }
 
 #import "downloads.m"
+#import "pages.m"
 
 int main() {
     @autoreleasepool {
@@ -457,8 +459,8 @@ int main() {
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,SystemSound,NO);
-        NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
-        NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
+        NSCAssert([controls.languageRow.value isEqual:@"Spanish"] && ![controls.translationRow.value isEqual:@"Off"],@"Selected pair");
+        NSCAssert(![controls.targets.codes containsObject:@"es"],@"No same-language translation");
         NSSize idleSize = controls.menuSize;
         CGFloat topInset = idleSize.height - NSMaxY(controls.start.frame);
         NSCAssert(controls.history.hidden && controls.clipButton.hidden && controls.summary.hidden,@"Compact idle menu");
@@ -486,7 +488,7 @@ int main() {
         [choice chooseSource:@"he"];
         choice.target = @"en";
         [controls showChoice];
-        NSCAssert(controls.translate.enabled && [controls.targets.title isEqual:@"English"],@"Hebrew can be translated");
+        NSCAssert(controls.translate.enabled && [controls.targets.codes containsObject:@"en"],@"Hebrew can be translated");
         [controls act:controls.clear];
         NSCAssert(controls.clear.danger && !events.count, @"Confirm before deleting");
         [controls cancelClear];
@@ -582,6 +584,9 @@ int main() {
         NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
         testReader();
         testQuickActions();
+        testLanguageSets();
+        testPages();
+        testWelcome();
         testDownloads();
     }
 }

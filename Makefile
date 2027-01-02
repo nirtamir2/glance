@@ -61,7 +61,7 @@ test-saving:
 	build/saving-test
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Saving.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac -F.deps/sparkle tests/overlay.m mac/Saving.m mac/Languages.m mac/Updates.m -lz -framework AppKit -framework AVFoundation -framework ApplicationServices -framework NaturalLanguage -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

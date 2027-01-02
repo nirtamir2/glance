@@ -16,7 +16,7 @@ static NSDictionary *catalog(void) {
 }
 
 NSString *speechName(NSString *code) {
-    return [code isEqual:@"auto"] ? @"Auto · EN + HE" : catalog()[@"sources"][code][0];
+    return [code isEqual:@"auto"] ? @"Auto" : catalog()[@"sources"][code][0];
 }
 NSString *speechBase(NSString *code) { return catalog()[@"sources"][code][2]; }
 NSString *speechPack(NSString *code) { return [@"asr." stringByAppendingString:catalog()[@"sources"][code][1]]; }
@@ -37,11 +37,60 @@ NSArray *speechCodes(void) {
     return codes;
 }
 
+BOOL sameLanguage(NSString *code, NSString *target) {
+    return [speechBase(code) isEqual:[target componentsSeparatedByString:@"-"].firstObject];
+}
+NSString *speechVoice(NSString *code) {
+    // Kurdish is the exception: the detector tells its two varieties apart.
+    NSString *base = speechBase(code);
+    return [base isEqual:@"ku"] ? code : base;
+}
+NSString *nativeName(NSString *code) {
+    static NSMutableDictionary *names;
+    if (!names) names = NSMutableDictionary.dictionary;
+    if (!names[code]) {
+        NSString *base = speechBase(code) ?: [code componentsSeparatedByString:@"-"].firstObject;
+        NSLocale *locale = [NSLocale localeWithLocaleIdentifier:base];
+        names[code] = [[locale localizedStringForLanguageCode:base] capitalizedStringWithLocale:locale] ?: @"";
+    }
+    return names[code];
+}
+
+NSArray *systemLanguages(void) {
+    NSMutableOrderedSet *found = NSMutableOrderedSet.orderedSet;
+    for (NSString *name in NSLocale.preferredLanguages) {
+        NSLocale *locale = [NSLocale localeWithLocaleIdentifier:name];
+        NSString *language = locale.languageCode;
+        if ([@[@"nb",@"nn"] containsObject:language]) language = @"no";
+        NSString *script = [NSString stringWithFormat:@"%@-%@",language,locale.scriptCode];
+        NSString *match = [speechCodes() containsObject:script] ? script : [speechCodes() containsObject:language] ? language : nil;
+        if (!match) for (NSString *code in speechCodes())
+            if ([speechBase(code) isEqual:language]) { match = code; break; }
+        if (match && ![match isEqual:@"auto"]) [found addObject:match];
+    }
+    return found.array;
+}
+
+NSArray *togglingLanguage(NSArray *codes, NSString *code) {
+    NSMutableArray *result = codes.mutableCopy;
+    if ([codes containsObject:code]) {
+        if (codes.count > 1) [result removeObject:code];
+        return result;
+    }
+    for (NSUInteger i=0; i<codes.count; i++) {
+        if (![speechVoice(codes[i]) isEqual:speechVoice(code)]) continue;
+        result[i] = code;
+        return result;
+    }
+    [result addObject:code];
+    return result;
+}
+
 // One named bilingual model when available. Otherwise use English as a
 // pivot, and only use a multilingual decoder for a token in its vocabulary.
 NSArray *translationRoute(NSString *code, NSString *target) {
     NSString *src = speechBase(code);
-    if (!src || !target.length || [src isEqual:[target componentsSeparatedByString:@"-"].firstObject]) return @[];
+    if (!src || !target.length || sameLanguage(code,target)) return @[];
     NSDictionary *models = catalog()[@"models"];
     NSString *pair = [NSString stringWithFormat:@"%@-%@",src,target];
     if (models[pair]) return @[pair];
@@ -59,13 +108,33 @@ NSArray *translationRoute(NSString *code, NSString *target) {
     return route;
 }
 
-NSArray *requiredPacks(NSString *code, NSString *target) {
-    NSArray *sources = [code isEqual:@"auto"] ? @[@"en",@"he"] : @[code];
+NSArray *requiredPacks(NSArray *codes, NSString *target) {
     NSMutableOrderedSet *packs = NSMutableOrderedSet.orderedSet;
-    for (NSString *source in sources) [packs addObject:speechPack(source)];
-    for (NSString *source in sources) [packs addObjectsFromArray:translationRoute(source,target)];
+    for (NSString *code in codes) [packs addObject:speechPack(code)];
+    for (NSString *code in codes) [packs addObjectsFromArray:translationRoute(code,target)];
     return packs.array;
 }
+
+// English with Hebrew used to be the only combination, under the name auto.
+static NSArray *legacyAuto(void) { return @[@"en",@"he"]; }
+static NSString *const pairPrefix = @"Pair.";
+static NSString *pairKey(NSArray *codes) {
+    NSArray *sorted = [codes sortedArrayUsingSelector:@selector(compare:)];
+    return [pairPrefix stringByAppendingString:[sorted isEqual:legacyAuto()] ? @"auto" : [sorted componentsJoinedByString:@"+"]];
+}
+static NSArray *pairCodes(NSString *key) {
+    NSString *name = [key substringFromIndex:pairPrefix.length];
+    return [name isEqual:@"auto"] ? legacyAuto() : [name componentsSeparatedByString:@"+"];
+}
+static BOOL knownLanguages(NSArray *codes) {
+    if (![codes isKindOfClass:NSArray.class] || !codes.count) return NO;
+    for (NSString *code in codes) if ([code isEqual:@"auto"] || ![speechCodes() containsObject:code]) return NO;
+    return YES;
+}
+
+@interface LanguageChoice ()
+@property (atomic, copy) NSArray<NSString *> *sources;
+@end
 
 @implementation LanguageChoice
 + (instancetype)current {
@@ -78,6 +147,10 @@ NSArray *requiredPacks(NSString *code, NSString *target) {
         NSUInteger old = [defaults integerForKey:@"Options"];
         if (![speechCodes() containsObject:saved]) saved = nil;
         [choice chooseSource:saved ?: speechCodes()[MIN(2,old/10%10)]];
+        // An earlier version can change the language without knowing about the
+        // list. Its choice wins.
+        NSArray *several = [defaults arrayForKey:@"SpokenCodes"];
+        if (knownLanguages(several) && several.count > 1 && [saved isEqual:@"auto"]) [choice chooseSources:several];
         if (!saved && [defaults objectForKey:@"Options"] && old < 100 && ![choice.source isEqual:@"he"]) {
             choice.target = @"he";
             choice.enabled = YES;
@@ -88,33 +161,65 @@ NSArray *requiredPacks(NSString *code, NSString *target) {
 - (NSArray *)targets {
     NSMutableArray *choices = NSMutableArray.array;
     for (NSString *code in targetNames()) {
-        if ([_source isEqual:@"auto"]) {
-            if (![code isEqual:@"en"] && !translationRoute(@"en",code).count) continue;
-        } else if (!translationRoute(_source,code).count) continue;
-        [choices addObject:code];
+        // Speech already in the target language needs no translation.
+        NSUInteger same = 0, translated = 0;
+        for (NSString *source in self.sources) {
+            if (sameLanguage(source,code)) same++;
+            else if (translationRoute(source,code).count) translated++;
+        }
+        if (translated && same < 2 && same + translated == self.sources.count) [choices addObject:code];
     }
     [choices sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
         return [targetNames()[a] localizedStandardCompare:targetNames()[b]];
     }];
     return choices;
 }
+- (NSString *)source { return self.sources.count > 1 ? @"auto" : self.sources.firstObject; }
 - (void)chooseSource:(NSString *)code {
-    _source = code;
-    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:[@"Pair." stringByAppendingString:code]];
+    [self chooseSources:[code isEqual:@"auto"] ? legacyAuto() : @[code]];
+}
+- (void)chooseSources:(NSArray *)codes {
+    self.sources = codes;
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:pairKey(codes)];
     _target = saved[@"target"];
     _enabled = [saved[@"enabled"] boolValue];
-    if (!_target || ![self.targets containsObject:_target]) {
-        _target = [code isEqual:@"en"] ? @"es" : [code isEqual:@"auto"] ? @"he" : @"en";
-        _enabled = NO;
+    NSArray *targets = self.targets;
+    if (_target && [targets containsObject:_target]) return;
+    // Translation stays off until you ask for it. Suggest a language you read.
+    _enabled = NO;
+    _target = [targets containsObject:@"en"] ? @"en" : [targets containsObject:@"es"] ? @"es" : targets.firstObject;
+    for (NSString *code in systemLanguages()) {
+        if (![targets containsObject:speechBase(code)]) continue;
+        _target = speechBase(code);
+        break;
     }
+}
+- (void)changeSources:(NSArray *)codes {
+    NSString *target = _target;
+    BOOL enabled = _enabled;
+    [self chooseSources:codes];
+    if (![self.targets containsObject:target]) return;
+    _target = target;
+    _enabled = enabled;
+}
+- (NSString *)title {
+    NSMutableArray *names = NSMutableArray.array;
+    for (NSString *code in self.sources) [names addObject:speechName(code)];
+    return [names componentsJoinedByString:@", "];
+}
+- (NSString *)summary {
+    NSArray *codes = self.sources;
+    if (codes.count < 3) return self.title;
+    return [NSString stringWithFormat:@"%@ + %lu more",speechName(codes[0]),(unsigned long)codes.count-1];
 }
 - (void)save {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    [defaults setObject:_source forKey:@"SpokenCode"];
-    [defaults setObject:@{@"target":_target,@"enabled":@(_enabled)} forKey:[@"Pair." stringByAppendingString:_source]];
+    [defaults setObject:self.source forKey:@"SpokenCode"];
+    [defaults setObject:self.sources forKey:@"SpokenCodes"];
+    [defaults setObject:@{@"target":_target ?: @"",@"enabled":@(_enabled)} forKey:pairKey(self.sources)];
 }
-- (NSArray *)packs { return requiredPacks(_source, _enabled ? _target : nil); }
-- (NSArray *)speechPacks { return requiredPacks(_source, nil); }
+- (NSArray *)packs { return requiredPacks(self.sources, _enabled ? _target : nil); }
+- (NSArray *)speechPacks { return requiredPacks(self.sources, nil); }
 - (NSArray *)translationPacks {
     NSMutableArray *packs = self.packs.mutableCopy;
     [packs removeObjectsInArray:self.speechPacks];
@@ -248,10 +353,10 @@ BOOL removePack(NSString *pack, NSError **error) {
     // Re-selecting any of them should not undo a deliberate removal.
     if (!speechMetadata(pack)) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        for (NSString *source in speechCodes()) {
-            NSString *key = [@"Pair." stringByAppendingString:source];
+        for (NSString *key in defaults.dictionaryRepresentation.allKeys) {
+            if (![key hasPrefix:pairPrefix] || !knownLanguages(pairCodes(key))) continue;
             NSDictionary *pair = [defaults dictionaryForKey:key];
-            if ([pair[@"enabled"] boolValue] && [requiredPacks(source,pair[@"target"]) containsObject:pack])
+            if ([pair[@"enabled"] boolValue] && [requiredPacks(pairCodes(key),pair[@"target"]) containsObject:pack])
                 [defaults setObject:@{@"target":pair[@"target"],@"enabled":@NO} forKey:key];
         }
     }
@@ -284,6 +389,10 @@ static BOOL unpack(NSString *gzip, NSString *path) {
 - (void)cancel {
     self.cancelled = YES;
     [self.task cancel];
+}
+- (double)progress {
+    uint64_t size = self.total;
+    return size ? MIN(1,(double)(self.completed + self.task.countOfBytesReceived)/size) : 0;
 }
 - (NSString *)status {
     uint64_t size = self.total;

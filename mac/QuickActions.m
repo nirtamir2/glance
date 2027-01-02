@@ -4,6 +4,7 @@
 #import "Phrases.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <NaturalLanguage/NaturalLanguage.h>
 
 // Hot keys 1 to 3 belong to captions.
 enum { FirstQuickKey = 4, CancelKey = 9 };
@@ -103,6 +104,11 @@ void resetQuickKeys(void) {
     for (NSUInteger i = 0; i < 2; i++) [NSUserDefaults.standardUserDefaults removeObjectForKey:quickDefault((QuickAction)i)];
 }
 
+BOOL quickKeysChanged(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    return [defaults objectForKey:quickDefault(TranslateSelection)] || [defaults objectForKey:quickDefault(DictateAtCaret)];
+}
+
 BOOL accessibilityAllowed(BOOL ask) {
     if (!ask) return AXIsProcessTrusted();
     NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES};
@@ -200,11 +206,29 @@ static BOOL modifiersReleased(void) {
                                       NSEventModifierFlagShift|NSEventModifierFlagCommand));
 }
 
+// The likeliest of your spoken languages.
+static NSString *spokenGuess(NSString *text) {
+    NSArray *spoken = LanguageChoice.current.sources;
+    if (spoken.count == 1) return spoken.firstObject;
+    NLLanguageRecognizer *recognizer = NLLanguageRecognizer.new;
+    [recognizer processString:text];
+    NSDictionary<NLLanguage,NSNumber *> *scores = [recognizer languageHypothesesWithMaximum:60];
+    NSString *best = nil;
+    double score = 0;
+    for (NSString *code in spoken) for (NLLanguage language in scores) {
+        if (!sameLanguage(code,language) || scores[language].doubleValue <= score) continue;
+        best = code;
+        score = scores[language].doubleValue;
+    }
+    if (best) return best;
+    for (NSString *code in spoken) if (rightToLeft(nativeName(code)) == rightToLeft(text)) return code;
+    return spoken.firstObject;
+}
+
 // The selection can be in any language. Detection is unreliable for a few
-// words, so those fall back to the spoken language chosen in the menu.
+// words, so those fall back to a spoken language chosen in the menu.
 static NSString *selectionLanguage(NSString *text, NSString *target) {
-    NSString *chosen = LanguageChoice.current.source;
-    if ([chosen isEqual:@"auto"]) chosen = rightToLeft(text) ? @"he" : @"en";
+    NSString *chosen = spokenGuess(text);
     NSString *found = CFBridgingRelease(CFStringTokenizerCopyBestStringLanguage((__bridge CFStringRef)text,
         CFRangeMake(0,(CFIndex)MIN(text.length,400))));
     if (!found || !speechBase(found) || [speechBase(found) isEqual:speechBase(chosen)]) return chosen;

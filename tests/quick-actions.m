@@ -23,6 +23,18 @@ static void testQuickKeys(void) {
     resetQuickKeys();
 }
 
+// A few words have to match one of the languages you picked, whichever they are.
+static void testSelectionLanguage(void) {
+    LanguageChoice *choice = LanguageChoice.current;
+    NSArray *before = choice.sources;
+    [choice chooseSources:@[@"en",@"he",@"es",@"ru"]];
+    for (NSArray *pair in @[@[@"Good morning",@"en"],@[@"בוקר טוב",@"he"],@[@"¿Qué tal estás?",@"es"],@[@"Привет, как дела?",@"ru"]])
+        NSCAssert([speechBase(selectionLanguage(pair[0],@"fr")) isEqual:pair[1]],@"%@ became %@",pair[0],selectionLanguage(pair[0],@"fr"));
+    [choice chooseSources:@[@"es"]];
+    NSCAssert([selectionLanguage(@"OK",@"fr") isEqual:@"es"],@"Your only language");
+    [choice chooseSources:before];
+}
+
 static void testHistory(void) {
     addToHistory(@"Good morning",@"בוקר טוב",NO);
     addToHistory(@"Sure.",@"בטח.",YES);
@@ -43,12 +55,27 @@ static void testHistory(void) {
 
 static void testQuickActions(void) {
     testQuickKeys();
+    testSelectionLanguage();
     testHistory();
     SettingsPage *page = SettingsPage.new;
     [page loadViewIfNeeded];
     [page refresh];
     NSCAssert([page.keys[0].title isEqual:@"⌃⌥T"] && page.speechState.stringValue.length && page.translationState.stringValue.length,@"Status");
-    snap(page.view,@"build/status.png");
+    NSCAssert(page.reset.hidden,@"Nothing to restore");
+    snap(page.view,@"build/page-shortcuts.png");
+    clearQuickKeys(DictateAtCaret);
+    [controls openShortcuts:nil];
+    page = (SettingsPage *)popover.contentViewController;
+    [page refresh];
+    NSCAssert(!page.reset.hidden && [controls.shortcutRow.value isEqual:@"⌃⌥T"],@"The menu shows the keys in use");
+    page.recording = 0;
+    page.note.stringValue = setQuickKeys(TranslateSelection,typedKey(kVK_ANSI_C,@"c",NSEventModifierFlagCommand));
+    [page refreshKeys];
+    snap(page.view,@"build/page-shortcuts-typing.png");
+    page.recording = -1;
+    [page restore:nil];
+    [page back:nil];
+    NSCAssert(popover.contentViewController == controls && [controls.shortcutRow.value isEqual:@"⌃⌥T  ⌃⌥D"],@"Back to the menu");
     live = YES;
     startDictating();
     NSCAssert(!dictating && stage == QuickIdle && !cancelKey,@"Captions keep the microphone");

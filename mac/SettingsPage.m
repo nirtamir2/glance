@@ -4,7 +4,7 @@
 // Read the status each time the page appears. Nothing is polled.
 @interface SettingsPage ()
 @property NSTextField *speech, *speechState, *translation, *translationState, *microphoneState, *accessibilityState, *note;
-@property MenuAction *microphone, *accessibility;
+@property MenuAction *microphone, *accessibility, *reset;
 @property NSArray<MenuAction *> *keys;
 @property id monitor;
 @property NSInteger recording;
@@ -32,50 +32,42 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
 }
 
 - (void)loadView {
-    [self makeView:487];
+    [self makeView:430 title:@"Shortcuts" back:self action:@selector(back:)];
     _recording = -1;
-    MenuAction *back = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(11,441,32,32) action:Language];
-    [back setAccessibilityLabel:@"Back to Glance"];
-    back.action = @selector(back:);
-    [self text:@"Status & shortcuts" frame:NSMakeRect(49,446,285,23) size:18 color:0xf3f3f6];
-    [self divider:430];
-
-    [self heading:@"Models" y:404];
-    _speech = [self label:@"" y:380];
-    _speechState = [self value:@"" y:380];
-    _translation = [self label:@"" y:354];
-    _translationState = [self value:@"" y:354];
-    [self divider:340];
-
-    [self heading:@"Permissions" y:314];
-    _microphoneState = [self row:@"Microphone" y:290 state:@""];
-    _accessibilityState = [self row:@"Accessibility" y:264 state:@""];
-    _microphone = [self button:@"Allow…" symbol:@"mic" frame:NSMakeRect(238,284,104,28) action:Language];
-    _microphone.action = @selector(allowMicrophone:);
-    _accessibility = [self button:@"Allow…" symbol:@"lock.open" frame:NSMakeRect(238,258,104,28) action:Language];
-    _accessibility.action = @selector(allowAccessibility:);
-    _accessibility.toolTip = @"Needed to copy the selection and paste the result";
-    [self divider:250];
-
-    [self heading:@"Shortcuts" y:224];
-    [self row:@"Start or stop captions" y:200 state:@"⌥⌘G"];
-    [self row:@"Pause reading" y:176 state:@"⌥⌘B"];
-    [self row:@"Suggest replies" y:152 state:@"⌥⌘A"];
     NSMutableArray *keys = NSMutableArray.array;
     for (NSUInteger i = 0; i < 2; i++) {
-        CGFloat y = 122-34*(CGFloat)i;
+        CGFloat y = 352-34*(CGFloat)i;
         [self label:quickActionName((QuickAction)i) y:y];
-        MenuAction *key = [self button:@"" symbol:@"keyboard" frame:NSMakeRect(222,y-6,120,30) action:Language];
-        key.tag = (NSInteger)i;
+        MenuAction *key = [self button:@"" symbol:@"keyboard" frame:NSMakeRect(216,y-6,120,30) action:Language];
+        key.filled = key.centered = YES;
         key.action = @selector(record:);
         [keys addObject:key];
     }
     _keys = keys;
-    [self divider:74];
-    _note = [self text:shortcutHelp frame:NSMakeRect(17,47,320,18) size:12 color:0xadadba];
+    [self row:@"Start or stop captions" y:286 state:@"⌥⌘G"];
+    [self row:@"Pause reading" y:262 state:@"⌥⌘B"];
+    [self row:@"Suggest replies" y:238 state:@"⌥⌘A"];
+    _note = [self text:shortcutHelp frame:NSMakeRect(17,207,320,18) size:12 color:0xadadba];
     _note.lineBreakMode = NSLineBreakByTruncatingTail;
-    MenuAction *reset = [self button:@"Restore defaults" symbol:@"arrow.counterclockwise" frame:NSMakeRect(103,9,148,30) action:Language];
-    reset.action = @selector(restore:);
+    _reset = [self button:@"Restore defaults" symbol:@"arrow.counterclockwise" frame:NSMakeRect(194,201,148,30) action:Language];
+    _reset.action = @selector(restore:);
+    [self divider:194];
+
+    [self heading:@"Permissions" y:166];
+    _microphoneState = [self row:@"Microphone" y:142 state:@""];
+    _accessibilityState = [self row:@"Accessibility" y:116 state:@""];
+    _microphone = [self button:@"Allow…" symbol:@"mic" frame:NSMakeRect(238,136,104,28) action:Language];
+    _microphone.action = @selector(allowMicrophone:);
+    _accessibility = [self button:@"Allow…" symbol:@"lock.open" frame:NSMakeRect(238,110,104,28) action:Language];
+    _accessibility.action = @selector(allowAccessibility:);
+    _accessibility.toolTip = @"Needed to copy the selection and paste the result";
+    [self divider:101];
+
+    [self heading:@"Models" y:73];
+    _speech = [self label:@"" y:49];
+    _speechState = [self value:@"" y:49];
+    _translation = [self label:@"" y:23];
+    _translationState = [self value:@"" y:23];
 }
 
 - (void)viewWillAppear {
@@ -95,12 +87,12 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
 
 - (void)refresh {
     LanguageChoice *choice = LanguageChoice.current;
-    _speech.stringValue = [@"Speech · " stringByAppendingString:speechName(choice.source)];
+    _speech.stringValue = [@"Speech · " stringByAppendingString:choice.summary];
     _translation.stringValue = [@"Translation · " stringByAppendingString:targetNames()[choice.target] ?: @""];
     [self show:choice.speechReady ? @"Ready" : @"Not downloaded" good:choice.speechReady in:_speechState];
     // The selection can still use a downloaded pair while captions don't.
     BOOL ready = YES;
-    for (NSString *source in [choice.source isEqual:@"auto"] ? @[@"en",@"he"] : @[choice.source])
+    for (NSString *source in choice.sources)
         for (NSString *pack in translationRoute(source,choice.target)) if (!packInstalled(pack)) ready = NO;
     [self show:!ready ? @"Not downloaded" : choice.enabled ? @"Ready" : @"Ready · Captions off"
           good:ready in:_translationState];
@@ -119,13 +111,17 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
 }
 
 - (void)refreshKeys {
+    // The help needs the whole line while you type.
+    _reset.hidden = _recording >= 0 || !quickKeysChanged();
     for (MenuAction *key in _keys) {
-        NSString *keys = quickKeys((QuickAction)key.tag);
-        key.active = key.tag == _recording;
+        QuickAction action = [_keys indexOfObject:key];
+        NSString *keys = quickKeys(action);
+        key.active = (NSInteger)action == _recording;
         key.title = key.active ? @"Type keys…" : keys ?: @"Not set";
-        [key setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@",quickActionName((QuickAction)key.tag),key.title]];
+        [key setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@",quickActionName(action),key.title]];
         key.needsDisplay = YES;
     }
+    if (_changed) _changed();
 }
 
 - (void)openPrivacy:(NSString *)pane {
@@ -156,11 +152,12 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
     [self refreshKeys];
 }
 - (void)record:(MenuAction *)sender {
-    BOOL again = sender.tag == _recording;
+    NSInteger action = (NSInteger)[_keys indexOfObject:sender];
+    BOOL again = action == _recording;
     [self stopRecording];
     _note.stringValue = shortcutHelp;
     if (again) return;
-    _recording = sender.tag;
+    _recording = action;
     _note.stringValue = @"Esc keeps the current keys. Delete removes them.";
     listenForQuickKeys(NO);
     [NSApp activate];

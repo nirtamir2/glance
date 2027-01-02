@@ -14,6 +14,6 @@
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>Glance uses system audio for on-device captions while listening is on. No audio is saved or uploaded.</string>
-<key>NSMicrophoneUsageDescription</key><string>Glance uses your microphone for on-device captions when you choose Microphone or System + mic, and to type what you dictate. Audio is never saved or uploaded.</string>
+<key>NSMicrophoneUsageDescription</key><string>Glance uses your microphone for on-device captions of your side of a conversation, and to type what you dictate. Audio is never saved or uploaded.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Glance saves completed captions as text files here when you turn on Save to files.</string>
 </dict></plist>

@@ -7,7 +7,8 @@ typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, InputSource, ReadTranscript, PreviousCaption, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired, SuggestReply, AutoSave, OwnWords
+    ReviewExpired, SuggestReply, AutoSave, OwnWords,
+    MicrophoneMissing // Handled by the host. The session goes on with Mac audio.
 };
 typedef NS_ENUM(uint64_t, AudioSource) { SystemSound, Microphone, BothSources };
 static inline NSString *sourceName(AudioSource source) {
@@ -19,7 +20,7 @@ void gc_stop(void);
 void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *));
 void gc_start(uint64_t lang, uint64_t source);
 BOOL speechReady(void);
-void showLanguageSetup(NSButton *anchor);
+void showWelcome(void);
 void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 
@@ -39,6 +40,7 @@ typedef NS_OPTIONS(NSUInteger, ReviewState) {
     CanPause = 1, Paused = 2, CanRewind = 4, CanAdvance = 8, ScrollReview = 16
 };
 void prepareControls(void);
+void microphoneMissing(BOOL missing);
 void confirmCopy(void);
 void showControls(NSButton *anchor);
 void placeCaptions(NSUInteger layout);
@@ -46,3 +48,5 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, AudioSource source, ReviewState review);
 void updateReader(BOOL live, NSUInteger count);
 BOOL rightToLeft(NSString *text);
+NSArray<NSString *> *samplePhrases(NSString *language);
+NSImage *statusIcon(BOOL listening);

@@ -12,6 +12,7 @@ NSString *quickKeys(QuickAction action);
 NSString *setQuickKeys(QuickAction action, NSEvent *event);
 void clearQuickKeys(QuickAction action);
 void resetQuickKeys(void);
+BOOL quickKeysChanged(void);
 // Suspended while a new shortcut is typed, so the current one can be pressed.
 void listenForQuickKeys(BOOL on);
 void pressedQuickKey(uint32_t identifier);

@@ -4,7 +4,9 @@
 
 static NSUInteger opened, finished;
 static Action event;
+static BOOL missing;
 void post(Action action, uint64_t arg, NSString *text) {
+    if (action == MicrophoneMissing) { missing = YES; return; }
     NSCAssert(NSThread.isMainThread && !event, @"Unexpected extra audio event");
     event = action;
 }
@@ -21,13 +23,22 @@ static void expectEvent(Action expected) {
 // permission prompt, device connections and speech model.
 @interface TestSound : Sound
 @property BOOL openedSystem, openedMic;
+@property NSUInteger refusals; // Attempts that find no usable microphone.
 @property(copy) void (^permissionReply)(BOOL);
 @end
 
 @implementation TestSound
 - (void)requestMicrophoneAccess:(void (^)(BOOL))reply { self.permissionReply = reply; }
-- (OSStatus)connectSystem { self.openedSystem = YES; return noErr; }
-- (NSString *)connectMicrophone { self.openedMic = YES; return nil; }
+- (OSStatus)connectSystem {
+    self.openedSystem = YES;
+    system = [[AudioFeed alloc] initWithRate:48000];
+    return noErr;
+}
+- (NSString *)connectMicrophone {
+    if (self.refusals) { self.refusals--; return @"No microphone"; }
+    self.openedMic = YES;
+    return nil;
+}
 @end
 
 static void testStartup(void) {
@@ -50,12 +61,53 @@ static void testStartup(void) {
     }
     for (int cancel=0; cancel<=1; ++cancel) {
         TestSound *sound = TestSound.new;
-        [sound begin:0 source:BothSources];
+        [sound begin:0 source:cancel ? BothSources : Microphone];
         if (cancel) [sound end:nil];
         sound.permissionReply(cancel); // Grant arrives after cancellation, otherwise deny.
         sound.permissionReply = nil;
         expectEvent(cancel ? Stopped : Failed);
-        NSCAssert(!sound.openedMic && !sound.openedSystem,@"No partial capture on denial or cancellation");
+        NSCAssert(!sound.openedMic && !sound.openedSystem && !missing,@"No partial capture on denial or cancellation");
+    }
+    // Both inputs are the default. Someone who refuses the microphone, or has
+    // none, still gets captions for the other side.
+    for (int refused=0; refused<=1; ++refused) {
+        opened = finished = 0;
+        missing = NO;
+        TestSound *sound = TestSound.new;
+        sound.refusals = !refused;
+        [sound begin:0 source:BothSources];
+        sound.permissionReply(!refused);
+        sound.permissionReply = nil;
+        expectEvent(AudioReady);
+        NSCAssert(missing && sound.openedSystem && !sound.openedMic,@"Carry on with Mac audio");
+        [sound end:nil];
+        expectEvent(Stopped);
+        NSCAssert(finished == 1,@"Only the other side is recognized");
+    }
+    // Headphones change the input in the middle of a call. Several notices can
+    // arrive at once, and the new input can take a moment to appear.
+    for (AudioSource source=Microphone; source<=BothSources; source++) for (NSUInteger refusals=0; refusals<=4; refusals+=2) {
+        missing = NO;
+        TestSound *sound = TestSound.new;
+        [sound begin:0 source:source];
+        sound.permissionReply(YES);
+        sound.permissionReply = nil;
+        expectEvent(AudioReady);
+        sound.openedMic = NO;
+        sound.refusals = refusals;
+        [sound replaceMicrophone:0];
+        [sound replaceMicrophone:0];
+        NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:3];
+        while (!sound.openedMic && !missing && !event && limit.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        NSCAssert(sound.refusals == 0,@"Try again until the input settles, but not forever");
+        NSCAssert(sound.openedMic == (refusals < 4),@"Continue with the new microphone");
+        NSCAssert(missing == (refusals == 4 && source == BothSources),@"Or with the other side alone");
+        if (refusals == 4 && source == Microphone) expectEvent(Failed);
+        else {
+            [sound end:nil];
+            expectEvent(Stopped);
+        }
     }
     TestSound *invalid = TestSound.new;
     [invalid begin:0 source:(AudioSource)NSNotFound];

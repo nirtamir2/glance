@@ -79,7 +79,7 @@ static BOOL canWrite(NSURL *folder) {
 
 static NSString *heading(NSDate *date) {
     LanguageChoice *choice = LanguageChoice.current;
-    NSString *languages = [speechName(choice.source) stringByReplacingOccurrencesOfString:@"Auto · " withString:@"Auto "];
+    NSString *languages = choice.title;
     if (choice.enabled) languages = [NSString stringWithFormat:@"%@ → %@",languages,targetNames()[choice.target]];
     return [NSString stringWithFormat:@"# %@\n\n%@ · %@\n\n",stamp(date,@"d MMMM yyyy, HH:mm"),sourceName(input),languages];
 }

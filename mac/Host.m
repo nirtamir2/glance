@@ -46,6 +46,9 @@ static NSMutableArray<NSArray *> *events;
 static NSData *payload;
 static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
+// The languages of the phrase on screen and of the latest speech on either side.
+static NSUInteger shownLanguage, heardLanguage;
+static BOOL noMicrophone;
 static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, suggestKey;
 static ReplyButton *replyButton;
@@ -550,10 +553,10 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     replyButton.toolTip = suggestKey ? [title stringByAppendingString:@"  ⌥⌘A"] : title;
     [replyButton setAccessibilityLabel:title];
     surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" :
-                   audioSource == SystemSound ? @"Mac audio" : audioSource == Microphone ? @"Mic" : @"Mac + mic";
+                   audioSource == SystemSound || noMicrophone ? @"Mac audio" : audioSource == Microphone ? @"Mic" : @"Mac + mic";
     LanguageChoice *choice = LanguageChoice.current;
-    NSString *from = speechBase(choice.source).uppercaseString;
-    if ([choice.source isEqual:@"auto"]) from = !text.length ? @"AUTO" : rtl ? @"HE" : @"EN";
+    BOOL several = choice.sources.count > 1;
+    NSString *from = several && !text.length ? @"AUTO" : speechBase(several ? speechCodes()[shownLanguage] : choice.source).uppercaseString;
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
     surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@ → %@",from,to] : from;
     // Stretched captions move inside the window. It stays where it is.
@@ -626,15 +629,15 @@ static NSString *spokenKey(NSString *text) {
         range:NSMakeRange(0,text.length) withTemplate:@""];
 }
 
-void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
+void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay,uint64_t source) {
     @autoreleasepool {
         BOOL manual = paused || reading;
         BOOL append = !manual && (!hasPhrase || index == displayedIndex);
-        NSString *source = string(text,textLen), *target = string(translated,translatedLen);
+        NSString *words = string(text,textLen), *target = string(translated,translatedLen);
         // Only carry ink within this exact phrase. Never take a translation
         // from a different page, even if the speaker repeats the same words.
         if (hasPhrase && index == displayedIndex && dual && !target.length && translation.stringValue.length) {
-            NSString *before = spokenKey(original.stringValue), *after = spokenKey(source);
+            NSString *before = spokenKey(original.stringValue), *after = spokenKey(words);
             if ([after isEqual:before] || [after hasPrefix:[before stringByAppendingString:@" "]]) {
                 target = translation.stringValue;
             } else if (!manual && delay) {
@@ -652,10 +655,11 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
         refreshAfter(paused ? 0 : delay/1000.0);
         displayedIndex = index;
         seenAt = stamp;
+        shownLanguage = source;
         hasPhrase = YES;
         reading = paused;
         // Swap both lanes in one frame. Only appends within a phrase brighten.
-        render(source,target,append,layout,dual);
+        render(words,target,append,layout,dual);
     }
 }
 
@@ -869,7 +873,7 @@ static void askForReply(void) {
     for (NSString *label in @[@"Them: ",@"Me: "]) if ([last hasPrefix:label]) spoken = [last substringFromIndex:label.length];
     NSUInteger end = conversationStart + rows.count, turn = ++replyTurn;
     LanguageChoice *choice = LanguageChoice.current;
-    NSString *source = [choice.source isEqual:@"auto"] ? (rightToLeft(spoken) ? @"he" : @"en") : choice.source;
+    NSString *source = choice.sources.count > 1 ? speechCodes()[heardLanguage] : choice.source;
     reply = [ReplyRequest requestForModel:ReplyModel.current];
     askedAt = CACurrentMediaTime();
     if (replyState != ReplyReady)
@@ -948,6 +952,30 @@ void gc_converse(BYTES(text),uint64_t first,bool due,bool now) {
     }
 }
 
+// The same question in several languages, in the pieces it would be recognized.
+static NSDictionary<NSString *, NSArray<NSString *> *> *sampleSpeech(void) {
+    return @{
+        @"en": @[@"Could we move", @"the meeting", @"to Thursday?"],
+        @"es": @[@"¿Podemos pasar", @"la reunión", @"al jueves?"],
+        @"he": @[@"נוכל להעביר", @"את הפגישה", @"ליום חמישי?"],
+        @"fr": @[@"On peut décaler", @"la réunion", @"à jeudi ?"],
+        @"de": @[@"Können wir", @"das Treffen auf", @"Donnerstag verschieben?"],
+        @"it": @[@"Possiamo spostare", @"la riunione", @"a giovedì?"],
+        @"pt": @[@"Podemos passar", @"a reunião", @"para quinta-feira?"],
+        @"ar": @[@"هل يمكننا", @"نقل الاجتماع", @"إلى يوم الخميس؟"]
+    };
+}
+static NSString *sampleDate(NSString *language) {
+    // A date is correct in every language, also before a pack downloads.
+    NSDateFormatter *formatter = NSDateFormatter.new;
+    formatter.dateStyle = NSDateFormatterFullStyle;
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:language];
+    return [formatter stringFromDate:NSDate.date];
+}
+NSArray<NSString *> *samplePhrases(NSString *language) {
+    return sampleSpeech()[language] ?: @[sampleDate(language)];
+}
+
 // Preview runs only on explicit request. Changing a setting shows the complete
 // sample immediately, and starting a session cancels every remaining step.
 void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
@@ -956,29 +984,18 @@ void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
         sampleReady = NO;
         updateReplyShortcut();
         resetStreams();
-        NSDictionary *samples = @{
-            @"en": @[@"Could we move", @"the meeting", @"to Thursday?"],
-            @"es": @[@"¿Podemos pasar", @"la reunión", @"al jueves?"],
-            @"he": @[@"נוכל להעביר", @"את הפגישה", @"ליום חמישי?"],
-            @"fr": @[@"On peut décaler", @"la réunion", @"à jeudi ?"],
-            @"de": @[@"Können wir", @"das Treffen auf", @"Donnerstag verschieben?"],
-            @"it": @[@"Possiamo spostare", @"la riunione", @"a giovedì?"],
-            @"pt": @[@"Podemos passar", @"a reunião", @"para quinta-feira?"],
-            @"ar": @[@"هل يمكننا", @"نقل الاجتماع", @"إلى يوم الخميس؟"]
-        };
         NSString *target = LanguageChoice.current.target;
-        NSString *source = lang == 2 ? ([target isEqual:@"en"] ? @"he" : @"en") : speechBase(speechCodes()[lang]);
+        // With several languages, show one that the translation applies to.
+        NSArray *spoken = LanguageChoice.current.sources;
+        NSString *code = spoken.count > 1 ? spoken.firstObject : speechCodes()[lang];
+        if (translate) for (NSString *each in spoken) if (sameLanguage(code,target)) code = each;
+        shownLanguage = heardLanguage = [speechCodes() indexOfObject:code];
+        NSString *source = speechBase(code);
         BOOL reserve = translate && ![source isEqual:target];
-        NSArray *phrases = samples[source], *translated = samples[target];
+        NSArray *phrases = sampleSpeech()[source], *translated = sampleSpeech()[target];
         if (!phrases || (reserve && !translated)) {
-            // A consistent localized date is also available before a pack downloads.
-            NSDateFormatter *formatter = NSDateFormatter.new;
-            formatter.dateStyle = NSDateFormatterFullStyle;
-            NSDate *day = NSDate.date;
-            formatter.locale = [NSLocale localeWithLocaleIdentifier:source];
-            phrases = @[[formatter stringFromDate:day]];
-            formatter.locale = [NSLocale localeWithLocaleIdentifier:target];
-            translated = @[[formatter stringFromDate:day]];
+            phrases = @[sampleDate(source)];
+            translated = @[sampleDate(target)];
         }
         NSUInteger count = phrases.count + (reserve ? 1 : 0);
         BOOL animate = play && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
@@ -1066,6 +1083,44 @@ static GlanceDelegate *host;
 }
 @end
 
+// The speech bubble from the app icon, always at the same size. Listening fills
+// it in, so the menu bar never seems to hold a different app.
+NSImage *statusIcon(BOOL listening) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(22,18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *bubble = NSBezierPath.bezierPath;
+        const CGFloat l = 1.75, r = 20.25, b = 4.5, t = 16.25, c = 3.75;
+        [bubble moveToPoint:NSMakePoint(l+c,t)];
+        [bubble appendBezierPathWithArcFromPoint:NSMakePoint(r,t) toPoint:NSMakePoint(r,b) radius:c];
+        [bubble appendBezierPathWithArcFromPoint:NSMakePoint(r,b) toPoint:NSMakePoint(l,b) radius:c];
+        [bubble lineToPoint:NSMakePoint(10.5,b)];
+        [bubble lineToPoint:NSMakePoint(6.75,1.5)];
+        [bubble lineToPoint:NSMakePoint(6.75,b)];
+        [bubble appendBezierPathWithArcFromPoint:NSMakePoint(l,b) toPoint:NSMakePoint(l,t) radius:c];
+        [bubble appendBezierPathWithArcFromPoint:NSMakePoint(l,t) toPoint:NSMakePoint(r,t) radius:c];
+        [bubble closePath];
+        bubble.lineWidth = 1.5;
+        bubble.lineJoinStyle = NSLineJoinStyleRound;
+        [NSColor.blackColor set];
+        if (listening) [bubble fill];
+        [bubble stroke];
+        NSBezierPath *wave = NSBezierPath.bezierPath;
+        const CGFloat bars[] = {1.5,4,7,4,1.5};
+        for (int i=0; i<5; i++) {
+            CGFloat x = 5.5+2.75*i, mid = (b+t)/2;
+            [wave moveToPoint:NSMakePoint(x,mid-bars[i]/2)];
+            [wave lineToPoint:NSMakePoint(x,mid+bars[i]/2)];
+        }
+        wave.lineWidth = 1.5;
+        wave.lineCapStyle = NSLineCapStyleRound;
+        if (listening) NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
+        [wave stroke];
+        return YES;
+    }];
+    image.template = YES;
+    image.accessibilityDescription = listening ? @"Glance, listening" : @"Glance";
+    return image;
+}
+
 // Launch Services can run builds from different folders at once. Keep the
 // earlier session, including its in-memory transcript and global shortcuts.
 static BOOL otherCopyRunning(NSRunningApplication *current) {
@@ -1081,9 +1136,11 @@ static BOOL otherCopyRunning(NSRunningApplication *current) {
 }
 
 uint64_t gc_target(void) {
-    // Only Auto can emit the same language as its target. The two legacy
-    // IDs correspond to its English and Hebrew recognizers.
-    return [speechCodes() indexOfObject:LanguageChoice.current.target];
+    // Among several languages, one can already be the target. Its speech stays
+    // untranslated, whichever variant of the language you chose.
+    LanguageChoice *choice = LanguageChoice.current;
+    for (NSString *code in choice.sources) if (sameLanguage(code,choice.target)) return [speechCodes() indexOfObject:code];
+    return [speechCodes() indexOfObject:choice.target];
 }
 bool gc_translating(void) { return LanguageChoice.current.translationReady; }
 
@@ -1095,15 +1152,17 @@ uint64_t gc_open(void) {
             NSUInteger index = fetch ? 2 : 3;
             NSString *code = args.count > index ? args[index] : @"en";
             if ([@[@"0",@"1",@"2"] containsObject:code]) code = speechCodes()[code.integerValue];
-            if (![speechCodes() containsObject:code]) exit(2);
+            NSArray *several = [code componentsSeparatedByString:@","];
+            for (NSString *each in several) if (![speechCodes() containsObject:each]) exit(2);
             LanguageChoice *choice = LanguageChoice.current;
-            [choice chooseSource:code];
+            if (several.count > 1) [choice chooseSources:several];
+            else [choice chooseSource:code];
             choice.enabled = args.count > index + 1;
             if (choice.enabled) {
                 choice.target = args[index+1];
                 if (![choice.targets containsObject:choice.target]) exit(2);
             }
-            if (!fetch) exit(smokeTest(args[2],[speechCodes() indexOfObject:code]));
+            if (!fetch) exit(smokeTest(args[2],[speechCodes() indexOfObject:choice.source]));
             [LanguageDownload.new start:choice.packs completion:^(NSString *error) {
                 if (error) fprintf(stderr,"%s\n",error.UTF8String);
                 exit(error ? 1 : 0);
@@ -1130,7 +1189,7 @@ uint64_t gc_open(void) {
         item.button.target = host;
         item.button.action = @selector(openControls:);
         item.button.toolTip = @"Glance · Live captions";
-        item.button.image = [NSImage imageWithSystemSymbolName:@"captions.bubble" accessibilityDescription:@"Glance"];
+        item.button.image = statusIcon(NO);
         EventTypeSpec keys[] = {{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
@@ -1141,11 +1200,17 @@ uint64_t gc_open(void) {
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
         if (args.count == 2 && [args[1] isEqual:@"--listen"]) {
             post(Toggle,0,nil);
-        } else if (![defaults boolForKey:@"Seen"] && ![defaults objectForKey:@"SpokenCode"] && ![defaults objectForKey:@"Options"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ showLanguageSetup(item.button); });
+        } else if ((args.count == 2 && [args[1] isEqual:@"--welcome"]) || (![defaults boolForKey:@"Seen"] && ![defaults objectForKey:@"SpokenCode"] && ![defaults objectForKey:@"Options"])) {
+            dispatch_async(dispatch_get_main_queue(), ^{ showWelcome(); });
         }
         return saved;
     }
+}
+
+// Listen to both sides unless you choose otherwise. The menu saves the choice.
+uint64_t gc_source(void) {
+    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:@"AudioSource"];
+    return [saved isKindOfClass:NSNumber.class] ? MIN((uint64_t)BothSources,saved.unsignedLongLongValue) : BothSources;
 }
 
 uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
@@ -1165,10 +1230,10 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if (changed) {
             sampleReady = NO;
             clearReplies();
-            NSString *symbol = recording ? (audioSource == SystemSound ? @"waveform.circle.fill" : @"mic.circle.fill") : @"captions.bubble";
-            item.button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"Glance"];
-            item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            NSString *sourceText = [NSString stringWithFormat:@"Listening to %@…",sourceName(audioSource).lowercaseString];
+            if (preparing) noMicrophone = NO;
+            microphoneMissing(noMicrophone);
+            item.button.image = statusIcon(recording);
+            NSString *sourceText = [NSString stringWithFormat:@"Listening to %@…",sourceName(noMicrophone ? SystemSound : audioSource).lowercaseString];
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? sourceText : @"Glance · Live captions";
             if ((preparing || recording) && !stopping) {
                 if (layout == 0) gc_quiet(layout,showTranslation);
@@ -1215,7 +1280,13 @@ Event gc_next(void) {
                     downloadLanguages(item.button);
                     continue;
                 }
+                if (action == MicrophoneMissing) {
+                    noMicrophone = YES;
+                    microphoneMissing(YES);
+                    continue;
+                }
                 NSString *value = event[2];
+                if (action == Partial || action == Final || action == OwnWords) heardLanguage = [event[1] unsignedIntegerValue];
                 if (action == Partial || action == Final || action == OwnWords) value = captionPhrases(value);
                 // Your own line can land between a commit and the rest of its draft.
                 if (action == Final) for (NSArray *next in events) {
