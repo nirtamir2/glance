@@ -5,6 +5,49 @@
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <stdatomic.h>
+#import <Accelerate/Accelerate.h>
+#import <AudioToolbox/AudioToolbox.h>
+
+static NSString *deviceString(AudioDeviceID device, AudioObjectPropertySelector key) {
+    AudioObjectPropertyAddress address = {key,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    CFStringRef value = NULL;
+    UInt32 size = sizeof(value);
+    if (AudioObjectGetPropertyData(device,&address,0,NULL,&size,&value)) return nil;
+    return CFBridgingRelease(value);
+}
+
+NSDictionary<NSString *,NSString *> *microphoneNames(void) {
+    AudioObjectPropertyAddress devices = {kAudioHardwarePropertyDevices,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject,&devices,0,NULL,&size) || !size) return @{};
+    NSMutableData *storage = [NSMutableData dataWithLength:size];
+    AudioDeviceID *ids = storage.mutableBytes;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject,&devices,0,NULL,&size,ids)) return @{};
+    NSMutableDictionary *names = NSMutableDictionary.dictionary;
+    AudioObjectPropertyAddress inputs = {kAudioDevicePropertyStreams,kAudioDevicePropertyScopeInput,kAudioObjectPropertyElementMain};
+    for (NSUInteger i=0; i < size/sizeof(*ids); i++) {
+        UInt32 bytes = 0;
+        if (AudioObjectGetPropertyDataSize(ids[i],&inputs,0,NULL,&bytes) || !bytes) continue;
+        NSString *uid = deviceString(ids[i],kAudioDevicePropertyDeviceUID);
+        NSString *name = deviceString(ids[i],kAudioObjectPropertyName);
+        if (uid.length && name.length) names[uid] = name;
+    }
+    return names;
+}
+
+// Resolve the persistent ID on every connection. Only this engine changes input.
+static BOOL selectMicrophone(AVAudioInputNode *node, NSString *uid) {
+    if (!uid.length) return YES;
+    AudioObjectPropertyAddress address = {kAudioHardwarePropertyTranslateUIDToDevice,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    CFStringRef key = (__bridge CFStringRef)uid;
+    AudioDeviceID device = kAudioObjectUnknown, actual = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject,&address,sizeof(key),&key,&size,&device) ||
+        device == kAudioObjectUnknown || !node.audioUnit) return NO;
+    return !AudioUnitSetProperty(node.audioUnit,kAudioOutputUnitProperty_CurrentDevice,kAudioUnitScope_Global,0,&device,size) &&
+           !AudioUnitGetProperty(node.audioUnit,kAudioOutputUnitProperty_CurrentDevice,kAudioUnitScope_Global,0,&actual,&size) &&
+           actual == device;
+}
 
 // Each audio source has a separate single-producer ring. Only the worker resamples,
 // decodes or allocates buffers. System sound is never sent to a file.
@@ -115,6 +158,11 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, Reco
     dispatch_source_t wake;
     Recognizer *decoder, *own;
     BOOL running, connected, micTap, replacing;
+    NSString *micUID;
+    NSTimeInterval connectedAt;
+    _Atomic float level;
+    _Atomic double measuredAt;
+    _Atomic bool hasSignal;
 }
 - (void)end:(NSString *)error;
 - (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text;
@@ -125,13 +173,38 @@ static Sound *active;
 // Captions hear about a session through its events. Dictation overrides this.
 - (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text { post(action,arg,text); }
 
+// Sample only new audio, before padding the shorter side of a call. Never
+// allocate, calculate levels or call AppKit on the real-time capture thread.
+- (void)measure:(AudioFeed *)feed from:(NSUInteger)start {
+    NSUInteger bytes = feed.pending.length - start;
+    if (!bytes) return;
+    float rms = 0;
+    vDSP_rmsqv((const float *)feed.pending.bytes + start/sizeof(float),1,&rms,bytes/sizeof(float));
+    if (rms > .0001f) atomic_store(&hasSignal,true);
+    double now = NSProcessInfo.processInfo.systemUptime;
+    // Fast attack, brief decay between callbacks. A stalled input goes flat.
+    float previous = atomic_load(&level) * exp(-12 * (now - atomic_load(&measuredAt)));
+    atomic_store(&level,fmaxf(previous,fminf(1,sqrtf(rms*3))));
+    atomic_store(&measuredAt,now);
+}
+- (float)currentLevel {
+    double age = NSProcessInfo.processInfo.systemUptime - atomic_load(&measuredAt);
+    return age < .2 ? atomic_load(&level) : 0;
+}
+- (BOOL)silent {
+    return connected && NSProcessInfo.processInfo.systemUptime-connectedAt >= 2 && !atomic_load(&hasSignal);
+}
+
 - (void)drain:(BOOL)flush {
     @autoreleasepool {
+        NSUInteger systemStart = system.pending.length, micStart = mic.pending.length;
         NSError *error = [system drain] ?: [mic drain];
         if (error) {
             dispatch_async(dispatch_get_main_queue(), ^{ [self end:error.localizedDescription]; });
             return;
         }
+        [self measure:system from:systemStart];
+        [self measure:mic from:micStart];
         deliver(system,mic,decoder,own,lane,flush);
     }
 }
@@ -175,10 +248,11 @@ static Sound *active;
 - (NSString *)connectMicrophone {
     engine = [AVAudioEngine new];
     AVAudioInputNode *node = engine.inputNode;
+    if (!selectMicrophone(node,micUID)) return @"Selected microphone unavailable. Choose another input in Glance.";
     AVAudioFormat *format = [node outputFormatForBus:0];
     if (!format.channelCount || format.sampleRate <= 0 || format.commonFormat != AVAudioPCMFormatFloat32 ||
         (format.interleaved && format.channelCount > 1))
-        return @"No usable microphone. Choose an input in System Settings → Sound, then start again.";
+        return @"No usable microphone. Choose another input in Glance, then start again.";
     AudioFeed *feed = [[AudioFeed alloc] initWithRate:format.sampleRate];
     if (!feed) return @"Glance couldn’t convert the microphone input to speech audio.";
     dispatch_source_t signal = wake;
@@ -266,6 +340,7 @@ static Sound *active;
         [self end:error];
         return;
     }
+    connectedAt = NSProcessInfo.processInfo.systemUptime;
     connected = YES;
     [self tell:AudioReady arg:0 text:nil];
     dispatch_resume(wake);
@@ -308,6 +383,7 @@ static Sound *active;
         [self end:@"Choose an audio source before starting captions."];
         return;
     }
+    micUID = [NSUserDefaults.standardUserDefaults stringForKey:MicrophonePreference];
     [self requestMicrophoneAccess:^(BOOL granted) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!self->running) return;
@@ -358,6 +434,10 @@ static Sound *active;
 @end
 static Dictation *dictation;
 
+float captionLevel(void) { return active.currentLevel; }
+float dictationLevel(void) { return dictation.currentLevel; }
+BOOL dictationSilent(void) { return dictation.silent; }
+
 @implementation Dictation
 // Start the mic as the model loads so a cold start doesn't clip the first
 // word. The ring is drained on the same serial worker, behind the load.
@@ -371,7 +451,7 @@ static Dictation *dictation;
     else if (action == Partial || action == Final) self.update(action == Final,arg,text);
     else if (action == Stopped || action == Failed) {
         if (dictation == self) dictation = nil;
-        self.done(action == Failed ? text : nil);
+        self.done(action == Failed ? text : self.silent ? @"No mic signal · Check your input" : nil);
         self.update = nil;
         self.ready = nil;
         self.done = nil;
@@ -390,8 +470,16 @@ void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate up
 void stopDictation(BOOL keep) {
     Dictation *ending = dictation;
     // Hand over at once when cancelled, so a new one can start while it closes.
-    if (!keep) dictation = nil;
-    [ending end:nil];
+    if (!keep) {
+        dictation = nil;
+        [ending end:nil];
+    } else if (ending) {
+        // Key-up often lands in the last syllable. Esc and starting captions
+        // still stop immediately. A delayed stop must never close a new mic.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (dictation == ending) [ending end:nil];
+        });
+    }
 }
 
 void gc_start(uint64_t language, uint64_t source) {

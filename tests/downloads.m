@@ -75,6 +75,12 @@ static void testDownloads(void) {
     controls.targets.pick(@"he");
     NSCAssert([controls.downloading isEqual:choice.speechPacks] && !speechReady() && choice.enabled,@"Speech first");
     fixturePack(speechPack(@"en"));
+    LanguageList *offline = spokenList(NSMakeRect(0,0,354,320));
+    [offline reload];
+    NSCAssert([offline.rows.firstObject.code isEqual:@"en"] &&
+              [offline.rows[1].code isEqual:@"ru"] && [offline.rows[2].code isEqual:@"uk"] &&
+              [offline.rows[1].detail isEqual:@"Ready"] && offline.rows.count == 94,
+              @"Selected first, then all languages ready from the shared pack");
     ((TestDownload *)controls.download).done(nil);
     NSCAssert([controls.downloading isEqual:@[@"en-he"]] && speechReady() && !gc_translating(),@"Translation is independent");
     NSCAssert([controls.start.title isEqual:@"Start captions"] && !controls.transfer.hidden,@"Listen during the download");

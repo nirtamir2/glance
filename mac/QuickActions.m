@@ -170,10 +170,40 @@ static void waitUntil(BOOL (^ready)(void), NSTimeInterval limit, void (^then)(BO
 static NSPasteboard *quickClipboard(void);
 static void pressWithCommand(CGKeyCode code);
 static BOOL modifiersReleased(void);
-static pid_t frontApp(void);
+static NSArray *pasteTarget(BOOL *secure);
 #else
 static NSPasteboard *quickClipboard(void) { return NSPasteboard.generalPasteboard; }
-static pid_t frontApp(void) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
+
+// Never read the field's contents. A PID alone can't distinguish two chats
+// in the same app. Compare the focused element and, where available, caret.
+static id focusedAttribute(AXUIElementRef element, CFStringRef attribute) {
+    CFTypeRef value = NULL;
+    if (AXUIElementCopyAttributeValue(element,attribute,&value) != kAXErrorSuccess) return nil;
+    return CFBridgingRelease(value);
+}
+
+static NSArray *pasteTarget(BOOL *secure) {
+    pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    if (pid <= 0) return nil;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app,.08);
+    id field = focusedAttribute(app,kAXFocusedUIElementAttribute);
+    CFRelease(app);
+    if (!field || CFGetTypeID((__bridge CFTypeRef)field) != AXUIElementGetTypeID()) return nil;
+    AXUIElementRef input = (__bridge AXUIElementRef)field;
+    AXUIElementSetMessagingTimeout(input,.08);
+    if ([focusedAttribute(input,kAXSubroleAttribute) isEqual:(__bridge NSString *)kAXSecureTextFieldSubrole]) {
+        if (secure) *secure = YES;
+        return nil;
+    }
+    id value = focusedAttribute(input,kAXSelectedTextRangeAttribute);
+    CFRange range;
+    if (value && CFGetTypeID((__bridge CFTypeRef)value) == AXValueGetTypeID() &&
+        AXValueGetValue((__bridge AXValueRef)value,kAXValueCFRangeType,&range))
+        return @[@(pid),field,@(range.location),@(range.length)];
+    // Some editors expose a single web area with no selection attributes.
+    return @[@(pid),field,@(CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState,kCGEventLeftMouseDown))];
+}
 
 static BOOL modifiersReleased(void) {
     return !(NSEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagOption|
@@ -213,17 +243,17 @@ static void restoreClipboard(NSArray<NSPasteboardItem *> *items) {
     if (items.count) [quickClipboard() writeObjects:items];
 }
 
-static void paste(NSString *text, pid_t app, NSString *status) {
+static void paste(NSString *text, NSArray *destination, NSString *status) {
     NSPasteboard *board = quickClipboard();
-    if (app <= 0 || frontApp() != app) {
-        // Never type into an app you have switched to in the meantime.
+    NSArray *saved = destination ? clipboardItems() : nil;
+    if (!destination || ![destination isEqual:pasteTarget(NULL)]) {
+        // Focus moved or couldn't be verified. Let the user choose where to paste.
         [board clearContents];
         [board setString:text forType:NSPasteboardTypeString];
         leave(@"Copied · Press ⌘V to paste");
         return;
     }
     enter(QuickPasting);
-    NSArray *saved = clipboardItems();
     NSPasteboardItem *item = NSPasteboardItem.new;
     [item setString:text forType:NSPasteboardTypeString];
     // Clipboard managers skip items with this marker.
@@ -272,13 +302,13 @@ static NSString *selectionLanguage(NSString *text, NSString *target) {
 // Live captions share the translation queue. Going one sentence at a time lets
 // them in between, keeps line breaks and makes Esc take effect quickly.
 static void translateSentences(NSString *text, NSArray<NSValue *> *ranges, NSUInteger next, NSMutableString *output,
-                               NSString *source, NSString *target, pid_t app) {
+                               NSString *source, NSString *target, NSArray *destination) {
     NSUInteger end = next ? NSMaxRange(ranges[next-1].rangeValue) : 0;
     if (next == ranges.count) {
         [output appendString:[text substringFromIndex:end]];
         addToHistory([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],
                  [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],NO);
-        paste(output,app,@"Translated");
+        paste(output,destination,@"Translated");
         return;
     }
     NSRange range = ranges[next].rangeValue;
@@ -288,11 +318,11 @@ static void translateSentences(NSString *text, NSArray<NSValue *> *ranges, NSUIn
         if (current != attempt) return;
         if (!translation.length) { leave(@"Couldn’t translate this text"); return; }
         [output appendString:translation];
-        translateSentences(text,ranges,next+1,output,source,target,app);
+        translateSentences(text,ranges,next+1,output,source,target,destination);
     });
 }
 
-static void translateSelected(NSString *text, pid_t app) {
+static void translateSelected(NSString *text, NSArray *destination) {
     NSCharacterSet *blank = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     if (![text stringByTrimmingCharactersInSet:blank].length) { leave(@"No text selected"); return; }
     if (text.length > 5000) { leave(@"Select up to 5,000 characters"); return; }
@@ -320,7 +350,7 @@ static void translateSelected(NSString *text, pid_t app) {
             if (range.length) [ranges addObject:[NSValue valueWithRange:range]];
         }];
     enter(QuickTranslating);
-    translateSentences(text,ranges,0,NSMutableString.string,source,target,app);
+    translateSentences(text,ranges,0,NSMutableString.string,source,target,destination);
 }
 
 static BOOL needsAccessibility(void) {
@@ -332,6 +362,8 @@ static BOOL needsAccessibility(void) {
 
 static void startTranslating(void) {
     if (needsAccessibility()) return;
+    NSArray *destination = pasteTarget(NULL);
+    if (!destination) { showStatus(@"Select text in an accessible field",NO); return; }
     NSUInteger current = ++attempt;
     enter(QuickCopying);
     showStatus(@"Translating…",YES);
@@ -342,14 +374,14 @@ static void startTranslating(void) {
         NSPasteboard *board = quickClipboard();
         NSArray *saved = clipboardItems();
         NSInteger before = board.changeCount;
-        pid_t app = frontApp();
+        if (![destination isEqual:pasteTarget(NULL)]) { leave(@"Selection changed · Try again"); return; }
         pressWithCommand(kVK_ANSI_C);
         waitUntil(^BOOL{ return board.changeCount != before && [board stringForType:NSPasteboardTypeString] != nil; },.8,^(BOOL copied) {
             NSString *text = copied ? [board stringForType:NSPasteboardTypeString] : nil;
             // Put the clipboard back even after Esc. The copy was already on its way.
             if (board.changeCount != before) restoreClipboard(saved);
             if (current != attempt) enter(QuickIdle);
-            else translateSelected(text,app);
+            else translateSelected(text,destination);
         });
     });
 }
@@ -375,10 +407,10 @@ static void previewDictation(void) {
     if (!utterance || stage == QuickStarting || stage == QuickPasting) return;
     NSString *hint = stage == QuickTranscribing ? @"Finishing…" : quickHeld[dictationKey] ? @"Release to paste" :
         [NSString stringWithFormat:@"%@ to paste",quickKeys(dictationKey) ?: @"Shortcut"];
-    showDictation(utterance.words,utterance.translation,utterance.target,hint);
+    showDictation(utterance.words,utterance.translation,utterance.target,hint,stage == QuickListening);
 }
 
-static void finishDictation(pid_t app, NSString *error) {
+static void finishDictation(NSArray *destination, NSString *error) {
     NSUInteger current = attempt;
     enter(QuickTranscribing);
     previewDictation();
@@ -398,15 +430,17 @@ static void finishDictation(pid_t app, NSString *error) {
                 if (current != attempt) return;
                 addToHistory(original,translated ?: @"",NO);
                 // No synthetic keystroke if the shortcut modifiers are still down.
-                paste(translated ?: original,released ? app : -1,translated ? @"Translation pasted" : @"Pasted");
+                paste(translated ?: original,released ? destination : nil,translated ? @"Translation pasted" : @"Pasted");
             });
         }
     }];
 }
 
 static void beginDictation(QuickAction action, NSTimeInterval time, NSString *target) {
+    BOOL secure = NO;
+    NSArray *destination = pasteTarget(&secure);
+    if (secure) { showStatus(@"Can’t dictate into a password field",NO); return; }
     NSUInteger current = ++attempt;
-    pid_t app = frontApp();
     pressedAt = time;
     dictationKey = action;
     utterance = [[DictationText alloc] initWithTarget:target];
@@ -420,7 +454,7 @@ static void beginDictation(QuickAction action, NSTimeInterval time, NSString *ta
     },^(BOOL final, NSUInteger language, NSString *text) {
         if (current == attempt) [utterance receive:text source:speechCodes()[language] final:final];
     },^(NSString *error) {
-        if (current == attempt) finishDictation(app,error);
+        if (current == attempt) finishDictation(destination,error);
     });
 }
 

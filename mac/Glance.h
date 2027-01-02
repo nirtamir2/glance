@@ -17,6 +17,12 @@ static inline NSString *sourceName(AudioSource source) {
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
 void gc_stop(void);
+// A saved Core Audio UID survives reconnects. No preference follows macOS.
+#define MicrophonePreference @"MicrophoneUID"
+NSDictionary<NSString *,NSString *> *microphoneNames(void);
+float captionLevel(void);
+float dictationLevel(void);
+BOOL dictationSilent(void);
 void translateSpeech(NSString *text, NSString *source, NSString *target, BOOL final, void (^done)(NSString *));
 void gc_start(uint64_t lang, uint64_t source);
 BOOL speechReady(void);

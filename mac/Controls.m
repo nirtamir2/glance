@@ -216,7 +216,7 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 @property NSTextField *summary, *translationNote, *placementNote, *saveNote;
 @property NSBox *transcriptDivider;
 @property NSSwitch *translate, *autosave;
-@property NSPopUpButton *folder;
+@property NSPopUpButton *folder, *input;
 @property LanguageList *targets;
 @property NSUInteger captionCount;
 @property BOOL capturing, noMicrophone;
@@ -393,22 +393,59 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     past.toolTip = @"Translations and dictation from this session";
 }
 
+// Keep the device UID separate from its display name. Two headsets can have
+// identical names, and a missing device may come back with a new numeric ID.
+- (void)refreshInputs {
+    NSDictionary<NSString *,NSString *> *names = microphoneNames();
+    NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:MicrophonePreference];
+    [_input removeAllItems];
+    [_input addItemWithTitle:@"System default"];
+    NSArray *uids = [names.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSComparisonResult order = [names[a] localizedStandardCompare:names[b]];
+        return order == NSOrderedSame ? [a compare:b] : order;
+    }];
+    for (NSString *uid in uids) {
+        NSString *title = names[uid];
+        for (int n = 2; [_input itemWithTitle:title]; n++)
+            title = [NSString stringWithFormat:@"%@ (%d)",names[uid],n];
+        [_input addItemWithTitle:title];
+        _input.lastItem.representedObject = uid;
+    }
+    if (selected.length && !names[selected]) {
+        [_input addItemWithTitle:@"Unavailable"];
+        _input.lastItem.representedObject = selected;
+        _input.lastItem.enabled = NO;
+    }
+    [_input selectItemAtIndex:selected.length ? [_input indexOfItemWithRepresentedObject:selected] : 0];
+    _input.toolTip = selected.length && !names[selected] ? @"Reconnect your microphone or choose another input." :
+        @"Used for captions and dictation. Changes apply next time you start.";
+}
+- (void)inputsWillOpen:(NSNotification *)note { [self refreshInputs]; }
+- (void)chooseInput:(NSPopUpButton *)sender {
+    if (!_editable) return;
+    [NSUserDefaults.standardUserDefaults setObject:sender.selectedItem.representedObject forKey:MicrophonePreference];
+    [self refreshInputs];
+}
+- (void)viewWillAppear {
+    [super viewWillAppear];
+    [self refreshInputs];
+}
 - (void)loadView {
-    [self makeView:397];
+    [self makeView:431];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,353,32,32);
+    icon.frame = NSMakeRect(15,387,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(52,360,118,20) size:15 color:0xf7f7fa];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,354,85,30) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,394,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,388,85,30) action:SuggestReply];
     prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
         return !self.editable || self.download != nil;
     }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,353,32,32) action:Quit];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,387,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,279,322,64)];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,313,322,64)];
     _start.title = @"Start captions";
     _start.symbol = @"play.fill";
     _start.target = self;
@@ -419,12 +456,26 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     _sources = [NSSegmentedControl segmentedControlWithLabels:@[sourceName(SystemSound),sourceName(Microphone),sourceName(BothSources)]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(act:)];
     _sources.tag = InputSource;
-    _sources.frame = NSMakeRect(18,238,318,32);
+    _sources.frame = NSMakeRect(18,272,318,32);
     _sources.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _sources.segmentDistribution = NSSegmentDistributionFillEqually;
     _sources.selectedSegmentBezelColor = rgb(0x5d5596);
     [_sources setAccessibilityLabel:@"Audio source"];
     [self.view addSubview:_sources];
+    [self text:@"Microphone" frame:NSMakeRect(21,241,97,18) size:12 color:0xadadba];
+    _input = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(117,237,222,28) pullsDown:NO];
+    _input.bordered = NO;
+    _input.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _input.alignment = NSTextAlignmentRight;
+    _input.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _input.autoenablesItems = NO;
+    _input.target = self;
+    _input.action = @selector(chooseInput:);
+    [_input setAccessibilityLabel:@"Microphone for captions and dictation"];
+    [_input addItemWithTitle:@"System default"];
+    [self.view addSubview:_input];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inputsWillOpen:)
+        name:NSPopUpButtonWillPopUpNotification object:_input];
 
     // What you set once lives a step deeper, with its current value in view.
     _languageRow = [self row:@"Languages" symbol:@"waveform.and.mic" y:184 action:@selector(openLanguages:)];
@@ -870,11 +921,11 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     BOOL fallback = controls.noMicrophone && source == BothSources;
     controls.idleNote = fallback && live ? @"Mac audio only · No microphone" : [NSString stringWithFormat:@"%@ · %@",sourceName(source),
         finishing ? @"Finishing…" : starting ? @"Starting…" : live ? @"Listening" : @"On device"];
-    controls.editable = controls.sources.enabled = !live && !starting && !finishing;
+    controls.editable = controls.input.enabled = controls.sources.enabled = !live && !starting && !finishing;
     controls.sources.selectedSegment = source;
     NSString *locked = controls.sources.enabled ? nil : @"Stop captions to change the audio source.";
     [controls.sources setToolTip:locked ?: @"Capture Mac audio only. Microphone off." forSegment:SystemSound];
-    [controls.sources setToolTip:locked ?: @"Use the default microphone. Glance asks for access when you start." forSegment:Microphone];
+    [controls.sources setToolTip:locked ?: @"Use the microphone selected below. Glance asks for access when you start." forSegment:Microphone];
     [controls.sources setToolTip:locked ?: @"Caption the other side and add your own words to the transcript as Me. Headphones work best." forSegment:BothSources];
     controls.readerButton.enabled = count > 0 || live;
     controls.history.shortcut = hasHistoryKey ? @"⌥⌘B" : @"";

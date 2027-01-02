@@ -22,7 +22,7 @@ BOOL accessibilityAllowed(BOOL ask);
 
 // Implemented by the overlay. A busy status stays until the next one.
 void showStatus(NSString *text, BOOL busy);
-void showDictation(NSString *words, NSString *translation, NSString *target, NSString *hint);
+void showDictation(NSString *words, NSString *translation, NSString *target, NSString *hint, BOOL recording);
 BOOL captionsActive(void);
 
 // Microphone text for dictation, implemented next to the caption audio. The

@@ -5,7 +5,14 @@ static const CGFloat shoulder = 12;
 static const CGFloat notchBleed = 2;
 typedef NS_ENUM(NSInteger, NotchState) { NotchClosed, NotchListening, NotchExpanded };
 
+// Five recent input levels occupy the same space as the static waveform.
+@interface InputBars : NSObject
+- (BOOL)sample:(float)level;
+- (void)drawAt:(NSPoint)origin;
+@end
+
 @interface CaptionSurface : NSView
+@property InputBars *meter;
 @property BOOL docked, revealMenu, floating;
 @property BOOL reviewing, showHint, replyButton, showModeWhenQuiet;
 @property uint64_t secondsBehind;

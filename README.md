@@ -13,13 +13,15 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 
 1. Download [**Glance.dmg**](https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg), open it and drag Glance to Applications. Or install with Homebrew: `brew install --cask nirtamir2/tap/glance`. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. A zip is also on the [latest release](https://github.com/nirtamir2/glance/releases/latest) page. You can also build from source below.
 2. On first launch, a short tour asks which languages you hear and whether to listen to both sides of a call, then lets you try live captions with a spoken sentence. The button shows the download size before anything is fetched. Close the window to set up later. To see the tour again, quit Glance and run `open -a Glance --args --welcome`.
-3. Click the captions bubble in the menu bar. It fills in while Glance listens. In the row below **Start captions**, choose **System + mic** for both sides of a call, **System audio** for apps and calls only, or **Microphone** for your Mac’s default input. Glance starts with both and remembers your choice. Stop captions before switching. With both, the live caption follows the other side and the transcript names each turn **Them** or **Me**. See [Both sides of a call](#both-sides-of-a-call).
+3. Click the captions bubble in the menu bar. It fills in while Glance listens. In the row below **Start captions**, choose **System + mic** for both sides of a call, **System audio** for apps and calls only, or **Microphone** for your voice. Glance starts with both and remembers your choice. Stop captions before switching. With both, the live caption follows the other side and the transcript names each turn **Them** or **Me**. See [Both sides of a call](#both-sides-of-a-call).
    **Languages**, **Translation**, **Placement**, **Transcripts** and **Shortcuts** open from the list below it. Translation is off until you turn it on. Under **Placement**, choose **Preview** to try a layout without capturing audio.
 4. Press **⌥⌘G** or choose **Start captions**. Allow access to your selected sources when macOS asks.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
 6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session, or turn on [Save to files](#save-to-files) to keep each conversation automatically. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
 
-If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If you connect headphones during a session, Glance continues with the new microphone. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+
+Use the [**Microphone** menu](docs/microphone.png) below the audio sources to pick an input for captions and dictation. **System default** follows your Mac when you connect or disconnect headphones. Pick a specific mic to keep using it with different headphones. This leaves the Mac’s sound settings alone. If the chosen mic is unavailable, Glance won’t switch to a different one. With **System + mic**, Mac audio continues. Reconnect the mic or choose another, then start again.
 
 ### Both sides of a call
 
@@ -30,7 +32,7 @@ With **System + mic**, Glance listens to your Mac’s audio and your microphone 
 - **Them** is everything your Mac plays, even when several people are on the call. **Me** is everything your microphone hears, including other people in the room.
 - With several languages, Glance picks the language for each side on its own.
 - Without a microphone, or if you don’t allow access to it, Glance still captions the other side and says so in the menu.
-- Headphones work best. Bluetooth headphones can sound worse while their microphone is on. Choose **System audio**, or another input in System Settings → Sound, to avoid that. Without headphones your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear as yours too, and your words can be lost if you talk over loud speakers.
+- Headphones work best. Bluetooth headphones can sound worse while their microphone is on. Choose **System audio**, or your built-in microphone in Glance, to avoid that. Without headphones your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear as yours too, and your words can be lost if you talk over loud speakers.
 
 ### Save to files
 
@@ -58,7 +60,7 @@ For a recurring mistake, add a line such as `Versal = Vercel` under **Correction
 
 ### Language packs
 
-Open **Languages** in the menu bar and pick every language you hear, in any combination. Glance offers 94 TinyASR choices including dialects and script variants. Type a few letters to find one by its English or native name and press Return to pick it. Two variants of the same language, such as European and Brazilian Portuguese, replace each other because they sound too alike to tell apart.
+Open **Languages** in the menu bar and pick every language you hear, in any combination. Glance offers 94 TinyASR choices including dialects and script variants. Your choices come first, followed by other languages marked **Ready** that you can use offline. Type a few letters to find one by its English or native name and press Return to pick it. Two variants of the same language, such as European and Brazilian Portuguese, replace each other because they sound too alike to tell apart.
 
 With more than one language, Glance detects which one is spoken after pauses. When it is uncertain, it listens for up to half a second longer before switching. A close call keeps the previous language. Pick only the languages you expect: each one adds 50 to 60 MB of memory while listening, and a longer list makes the first words after a switch easier to mistake for a similar language.
 
@@ -100,7 +102,7 @@ Stop captions before dictating. Open **Languages** to choose and download the la
 - Hold **⌃⌥⇧D** to dictate and paste a translation. Choose the output language under **Translation** and download its packs first. For example, pick Hebrew in **Languages** and English in **Translation** to speak Hebrew and type English. Once the packs are installed, you can turn **Translate captions** off. Glance leaves phrases already in the output language unchanged.
 - Press **⌃⌥T** to replace selected text with its translation. Glance detects the language of the selection and uses one of your spoken languages when a short text is unclear. Select up to 5,000 characters. This shortcut also works during captions if the required models are available.
 
-Wait for **Listening**, then speak. The notch previews the current phrase and, when requested, its translation. Release the keys to paste the full result once. To keep dictating without holding the keys, tap either dictation shortcut to start and tap it again to finish. **Esc** cancels before pasting. If you switch apps, Glance puts the result on the clipboard for you to paste. It never presses Send.
+Wait for **Listening**, then speak. The bars respond to sound unless Reduce Motion is on. If there’s no mic signal after two seconds, check the input and mute switch. The notch previews the current phrase and, when requested, its translation. Release the keys to paste the full result once. Glance listens for another 150 ms to catch the last syllable. To keep dictating without holding the keys, tap either dictation shortcut to start and tap it again to finish. **Esc** cancels before pasting. If Glance detects a different app, field or cursor position, or can’t verify focus, it copies the result for you to paste with **⌘V**. Some apps don’t report the cursor position. Keep the cursor in place until pasting finishes. It never presses Send.
 
 [Watch Hebrew dictation become an English message](docs/translated-dictation.gif) in a test field with synthesized speech.
 

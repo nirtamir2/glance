@@ -288,6 +288,7 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
 static void watchMenu(BOOL enabled) {
     if (!enabled) {
         leftNotchAt = 0;
+        surface.meter = nil;
         [menuWatch invalidate];
         menuWatch = nil;
         surface.revealMenu = surface.showHint = NO;
@@ -295,7 +296,17 @@ static void watchMenu(BOOL enabled) {
     } else {
         revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
         if (!menuWatch) menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.055 repeats:YES
-            block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags); }];
+            block:^(NSTimer *timer) {
+                revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+                if (surface.docked && live && !reading && !starting && !finishing &&
+                    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+                    if (!surface.meter) surface.meter = InputBars.new;
+                    if ([surface.meter sample:captionLevel()]) surface.needsDisplay = YES;
+                } else if (surface.meter) {
+                    surface.meter = nil;
+                    surface.needsDisplay = YES;
+                }
+            }];
     }
 }
 
@@ -421,7 +432,20 @@ BOOL captionsActive(void) { return live || starting || finishing; }
 static NSPanel *quickPanel;
 static NSTimer *quickExpiry;
 static NSTextField *quickStatus, *quickHint, *spokenPreview, *translatedPreview;
-static NSImageView *quickMic;
+@interface DictationMeter : NSImageView
+@property InputBars *bars;
+@end
+@implementation DictationMeter
+- (void)drawRect:(NSRect)dirty {
+    if (!_bars) { [super drawRect:dirty]; return; }
+    [self.contentTintColor setFill];
+    [_bars drawAt:NSMakePoint(0,NSMidY(self.bounds))];
+}
+@end
+
+static DictationMeter *quickMic;
+static NSTimer *levelTimer;
+static BOOL waitingForWords;
 static CaptionStream *spokenStream, *translatedStream;
 
 static void prepareQuickPanel(void) {
@@ -436,7 +460,7 @@ static void prepareQuickPanel(void) {
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     tile.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     quickPanel.contentView = tile;
-    quickMic = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:nil]];
+    quickMic = [DictationMeter imageViewWithImage:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:nil]];
     quickMic.contentTintColor = [NSColor colorWithSRGBRed:.77 green:.75 blue:1 alpha:1];
     [tile addSubview:quickMic];
     quickStatus = [NSTextField labelWithString:@""];
@@ -476,6 +500,9 @@ static CGFloat sizeQuickPanel(CGFloat width, CGFloat height) {
 
 void showStatus(NSString *text, BOOL busy) {
     prepareQuickPanel();
+    [levelTimer invalidate];
+    levelTimer = nil;
+    quickMic.bars = nil;
     [spokenStream reset];
     [translatedStream reset];
     spokenPreview.stringValue = translatedPreview.stringValue = @"";
@@ -501,9 +528,23 @@ static void updatePreview(NSTextField *field, CaptionStream *stream, NSString *t
     [stream updateAnimated:YES];
 }
 
+static void refreshDictationLevel(void) {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        if (quickMic.bars) {
+            quickMic.bars = nil;
+            quickMic.needsDisplay = YES;
+        }
+    } else {
+        if (!quickMic.bars) quickMic.bars = InputBars.new;
+        if ([quickMic.bars sample:dictationLevel()]) quickMic.needsDisplay = YES;
+    }
+    if (waitingForWords) updatePreview(spokenPreview,spokenStream,
+        dictationSilent() ? @"No mic signal · Check your input" : @"Listening…");
+}
+
 // A fixed row per language keeps the newest words in view without resizing on
 // every partial. Only the final text is ever sent to the destination app.
-void showDictation(NSString *words, NSString *translated, NSString *target, NSString *hint) {
+void showDictation(NSString *words, NSString *translated, NSString *target, NSString *hint, BOOL recording) {
     prepareQuickPanel();
     CGFloat height = target ? 96 : 70;
     CGFloat width = sizeQuickPanel(captionWidth,height);
@@ -519,7 +560,19 @@ void showDictation(NSString *words, NSString *translated, NSString *target, NSSt
     quickHint.frame = NSMakeRect(width-16-hintWidth,height-25,hintWidth,16);
     spokenPreview.frame = NSMakeRect(16,height-56,width-32,23);
     translatedPreview.frame = NSMakeRect(16,14,width-32,23);
-    updatePreview(spokenPreview,spokenStream,words.length ? words : @"Listening…");
+    waitingForWords = !words.length;
+    if (recording && !levelTimer) {
+        levelTimer = [NSTimer scheduledTimerWithTimeInterval:.055 repeats:YES block:^(NSTimer *timer) {
+            refreshDictationLevel();
+        }];
+    } else if (!recording) {
+        [levelTimer invalidate];
+        levelTimer = nil;
+        quickMic.bars = nil;
+        quickMic.needsDisplay = YES;
+    }
+    if (words.length || !recording) updatePreview(spokenPreview,spokenStream,words.length ? words : @"Finishing…");
+    else refreshDictationLevel();
     updatePreview(translatedPreview,translatedStream,target && words.length ? translated ?: @"" : @"");
     if (!quickPanel.visible) [quickPanel orderFrontRegardless];
 }

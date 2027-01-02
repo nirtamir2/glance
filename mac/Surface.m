@@ -82,6 +82,28 @@ NSDictionary *languageStyle(CGFloat alpha) {
              NSKernAttributeName:@0.55,NSForegroundColorAttributeName:[NSColor colorWithWhite:.67 alpha:alpha]};
 }
 
+@implementation InputBars {
+    int heights[5];
+}
+- (BOOL)sample:(float)level {
+    int next = 2 + (int)roundf(14 * fminf(1,fmaxf(0,level)));
+    BOOL changed = NO;
+    for (int i = 0; i < 5; i++) {
+        int h = i == 4 ? next : heights[i+1];
+        changed |= heights[i] != h;
+        heights[i] = h;
+    }
+    return changed;
+}
+- (void)drawAt:(NSPoint)origin {
+    for (int i = 0; i < 5; i++) {
+        CGFloat height = MAX(2,heights[i]);
+        NSRect b = NSMakeRect(origin.x+4*i,origin.y-height*.5,2,height);
+        [[NSBezierPath bezierPathWithRoundedRect:b xRadius:1 yRadius:1] fill];
+    }
+}
+@end
+
 // Keep the camera, listening strip and full panel on one continuous path.
 // Each transition samples the last painted frame, including during a reversal.
 // The neck goes from the camera's width to the full width of the captions.
@@ -251,10 +273,13 @@ static CGFloat ease(CGFloat from, CGFloat to, double progress) {
             NSForegroundColorAttributeName:accent}];
         return;
     }
-    int bars[] = {4,9,15,10,5};
-    for (NSInteger i=0; i<5; i++) {
-        NSRect b = NSMakeRect(left+4*i,mid-bars[i]*.5,2,bars[i]);
-        [[NSBezierPath bezierPathWithRoundedRect:b xRadius:1 yRadius:1] fill];
+    if (_meter) [_meter drawAt:NSMakePoint(left,mid)];
+    else {
+        int bars[] = {4,9,15,10,5};
+        for (NSInteger i=0; i<5; i++) {
+            NSRect b = NSMakeRect(left+4*i,mid-bars[i]*.5,2,bars[i]);
+            [[NSBezierPath bezierPathWithRoundedRect:b xRadius:1 yRadius:1] fill];
+        }
     }
     // Keep the activity label while starting or suggesting, even in the quiet strip.
     NSDictionary *info = modeStyle(_showModeWhenQuiet ? _current.header : MIN(_current.header,_current.ink));

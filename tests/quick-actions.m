@@ -14,7 +14,15 @@ void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate up
 void stopDictation(BOOL keep) { dictating = NO; }
 static BOOL modifiersReleased(void) { return YES; }
 static pid_t testFrontApp = 100;
-static pid_t frontApp(void) { return testFrontApp; }
+static NSUInteger testField = 1, testCaret;
+static BOOL testSecure;
+static NSArray *pasteTarget(BOOL *secure) {
+    if (testSecure) {
+        if (secure) *secure = YES;
+        return nil;
+    }
+    return testField ? @[@(testFrontApp),@(testField),@(testCaret),@0] : nil;
+}
 static NSPasteboard *quickClipboard(void) {
     static NSPasteboard *board;
     if (!board) board = [NSPasteboard pasteboardWithUniqueName];
@@ -90,12 +98,25 @@ static void testDictationKeys(void) {
     handleQuickKey(plain,NO,1.1);
     micReady();
     NSCAssert(stage == QuickListening && [quickHint.stringValue containsString:@"⌃⌥D"],@"Tap during startup latches");
+    testSilence = YES;
+    [levelTimer fire];
+    NSCAssert([spokenPreview.stringValue hasPrefix:@"No mic signal"],@"Flag muted input");
+    snap(quickPanel.contentView,@"build/no-signal.png");
+    testSilence = NO;
+    for (NSNumber *value in @[@.1,@.6,@1,@.35,@.6]) {
+        testSignal = value.floatValue;
+        [levelTimer fire];
+    }
+    NSCAssert([spokenPreview.stringValue isEqual:@"Listening…"],@"Signal restores the prompt");
     micUpdate(NO,0,@"Draft");
+    [levelTimer fire];
+    snap(quickPanel.contentView,@"build/meter.png");
+    testSignal = 0;
     NSCAssert([spokenPreview.stringValue isEqual:@"Draft"] && !history.count && !inserts,@"Draft stays in the notch");
     micUpdate(YES,0,@"One.");
     handleQuickKey(plain,YES,2);
     handleQuickKey(plain,NO,2.1);
-    NSCAssert(!dictating && stage == QuickTranscribing,@"Second tap ends dictation");
+    NSCAssert(!levelTimer && !dictating && stage == QuickTranscribing,@"Second tap ends dictation and metering");
     micUpdate(YES,0,@"Two.");
     micDone(nil);
     NSCAssert([inserted isEqual:@"One. Two."] && history.count == 1 && inserts == 1,@"Flush before inserting once");
@@ -175,6 +196,26 @@ static void testDictationKeys(void) {
     handleQuickKey(plain,NO,15);
     micDone(nil);
     NSCAssert(inserts == 2 && stage == QuickIdle && [quickStatus.stringValue isEqual:@"No speech heard"],@"No final, no paste");
+    for (int i=0; i<3; i++) {
+        quickHeld[DictateAtCaret] = YES;
+        beginDictation(DictateAtCaret,16,nil);
+        micReady();
+        micUpdate(YES,0,@"Choose the destination.");
+        if (i == 0) testField++;
+        if (i == 1) testCaret++;
+        if (i == 2) testField = 0;
+        handleQuickKey(plain,NO,17);
+        micDone(nil);
+        NSCAssert(inserts == 2 && stage == QuickIdle &&
+                  [@"Choose the destination." isEqual:[quickClipboard() stringForType:NSPasteboardTypeString]],
+                  @"A changed field, moved caret or missing focus must not receive a paste");
+    }
+    testField = 1;
+    testSecure = YES;
+    beginDictation(DictateAtCaret,18,nil);
+    NSCAssert(!dictating && stage == QuickIdle && [quickStatus.stringValue containsString:@"password"],
+              @"A secure field never opens the microphone");
+    testSecure = NO;
     [history removeAllObjects];
     [quickClipboard() releaseGlobally];
 }
