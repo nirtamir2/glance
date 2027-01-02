@@ -19,6 +19,7 @@ priv extern service Mac {
     fn start(lang: u64, audio: u64) = "gc_start"
     fn reader_open() -> bool = "gc_reader_open"
     fn reader_row(index: u64, speaker: u64, text: [u8], second: [u8]) = "gc_reader_row"
+    fn history_row(text: [u8], second: [u8]) = "gc_history_row"
     fn reader_reset() = "gc_reader_reset"
     fn save_begin(audio: u64) = "gc_save_begin"
     fn save_row(index: u64, speaker: u64, seen: u64, waiting: bool, text: [u8], second: [u8]) = "gc_save_row"
@@ -146,6 +147,8 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         if done > 0 {
             send_row(s, done - 1)
             save_row(s, done - 1)
+            let row = completed(s, done - 1)
+            if row.shown == row.text { Mac.history_row(row.text, row.translation) }
         }
         let live_update = s.visible && !s.reviewing && row > s.cursor
         let held_update = s.reviewing && (row == s.cursor + 1 || s.held.id == e.arg)

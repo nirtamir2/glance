@@ -4,6 +4,7 @@
 #import "MenuPage.h"
 #import "PanelMotion.h"
 #import "Saving.h"
+#import "QuickActions.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned c) {
@@ -251,21 +252,21 @@ static NSPopover *popover;
 }
 
 - (void)loadView {
-    [self makeView:455];
+    [self makeView:487];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,411,32,32);
+    icon.frame = NSMakeRect(15,443,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(52,418,118,20) size:15 color:0xf7f7fa];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,412,85,30) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,450,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,444,85,30) action:SuggestReply];
     prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
         return !self.languages.enabled || self.download != nil;
     }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,411,32,32) action:Quit];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,443,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,337,322,64)];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,369,322,64)];
     _start.title = @"Start captions";
     _start.symbol = @"play.fill";
     _start.target = self;
@@ -276,16 +277,16 @@ static NSPopover *popover;
     _sources = [NSSegmentedControl segmentedControlWithLabels:@[sourceName(SystemSound),sourceName(Microphone),sourceName(BothSources)]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(act:)];
     _sources.tag = InputSource;
-    _sources.frame = NSMakeRect(18,296,318,32);
+    _sources.frame = NSMakeRect(18,328,318,32);
     _sources.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _sources.segmentDistribution = NSSegmentDistributionFillEqually;
     [_sources setAccessibilityLabel:@"Audio source"];
     [self.view addSubview:_sources];
 
-    [self setting:@"Spoken language" symbol:@"captions.bubble" y:258];
-    _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:220];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,253,179,28)];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,215,154,28)];
+    [self setting:@"Spoken language" symbol:@"captions.bubble" y:290];
+    _translationLabel = [self setting:@"Translate to" symbol:@"translate" y:252];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(161,285,179,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,247,154,28)];
     for (NSPopUpButton *menu in @[_languages,_targets]) {
         menu.tag = Language;
         menu.target = self;
@@ -299,7 +300,7 @@ static NSPopover *popover;
     [_languages setAccessibilityLabel:@"Spoken language"];
     [_targets setAccessibilityLabel:@"Translation language"];
     [self fillMenu:_languages codes:speechCodes() spoken:YES];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,216,40,25)];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,248,40,25)];
     _translate.controlSize = NSControlSizeSmall;
     _translate.tag = Translate;
     _translate.target = self;
@@ -307,8 +308,8 @@ static NSPopover *popover;
     [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
 
-    _saveLabel = [self setting:@"Save to files" symbol:@"folder" y:182];
-    _folder = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,177,154,28) pullsDown:YES];
+    _saveLabel = [self setting:@"Save to files" symbol:@"folder" y:214];
+    _folder = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(136,209,154,28) pullsDown:YES];
     _folder.font = [NSFont systemFontOfSize:13];
     _folder.bordered = NO;
     _folder.alignment = NSTextAlignmentRight;
@@ -320,20 +321,27 @@ static NSPopover *popover;
     [_folder itemAtIndex:1].target = [_folder itemAtIndex:2].target = self;
     [_folder setAccessibilityLabel:@"Transcript folder"];
     [self.view addSubview:_folder];
-    _autosave = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,178,40,25)];
+    _autosave = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,210,40,25)];
     _autosave.controlSize = NSControlSizeSmall;
     _autosave.target = self;
     _autosave.action = @selector(toggleSaving:);
     [_autosave setAccessibilityLabel:@"Save transcripts to files"];
     [self.view addSubview:_autosave];
 
-    _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(15,137,150,30) action:Language];
+    _manage = [self button:@"Manage downloads" symbol:@"internaldrive" frame:NSMakeRect(15,169,150,30) action:Language];
     _manage.action = @selector(manageDownloads:);
-    _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(183,137,159,30) action:Language];
+    _transfer = [self button:@"" symbol:@"arrow.down.circle" frame:NSMakeRect(183,169,159,30) action:Language];
     _transfer.action = @selector(transfer:);
-    _vocabulary = [self button:@"Vocabulary" symbol:@"text.book.closed" frame:NSMakeRect(219,137,123,30) action:Language];
+    _vocabulary = [self button:@"Vocabulary" symbol:@"text.book.closed" frame:NSMakeRect(219,169,123,30) action:Language];
     _vocabulary.action = @selector(openVocabulary:);
     _vocabulary.toolTip = @"Edit terms for the next caption session";
+
+    MenuAction *past = [self button:@"History" symbol:@"clock.arrow.circlepath" frame:NSMakeRect(15,137,90,30) action:Language];
+    past.action = @selector(openHistory:);
+    past.toolTip = @"Translations and dictation from this session";
+    MenuAction *settings = [self button:@"Status & shortcuts" symbol:@"keyboard" frame:NSMakeRect(189,137,153,30) action:Language];
+    settings.action = @selector(openSettings:);
+    settings.toolTip = @"Check models and permissions, and change shortcuts";
 
     [self divider:132];
     [self text:@"Placement" frame:NSMakeRect(16,96,140,18) size:13 color:0xe8e8ef];
@@ -624,6 +632,15 @@ static NSPopover *popover;
     [NSApp activate];
     editSpeechVocabulary();
 }
+- (void)openHistory:(id)sender {
+    [popover performClose:nil];
+    showHistory();
+}
+- (void)openSettings:(id)sender {
+    SettingsPage *page = SettingsPage.new;
+    page.finish = ^{ [self showPage:self]; };
+    [self showPage:page];
+}
 - (void)openCopilot:(id)sender {
     [popover close];
     showCopilotSettings();
@@ -657,6 +674,7 @@ static NSPopover *popover;
     [self cancelClear];
     NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location :
                      kind == InputSource ? _sources.selectedSegment : 0;
+    if (kind == Clear) forgetCaptions();
     if (kind == Position) placeCaptions(arg);
     if (kind == Toggle || kind == SaveText || kind == ReadTranscript) [popover performClose:nil];
     post(kind,arg,nil);
@@ -751,7 +769,9 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.languages.enabled = controls.targets.enabled = !live && !starting && !finishing;
     [controls showChoice];
     controls.translate.enabled = !starting && !finishing;
-    if (!controls.languages.enabled && popover.contentViewController != controls) [controls showPage:controls];
+    // Setup and downloads close when a session starts. Status stays open.
+    NSViewController *page = popover.contentViewController;
+    if (!controls.languages.enabled && page != controls && ![page isKindOfClass:SettingsPage.class]) [controls showPage:controls];
     controls.idleShortcut = controls.start.shortcut;
     [controls refreshDownload];
     controls.clipButton.enabled = controls.save.enabled = count > 0;

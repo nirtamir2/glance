@@ -89,6 +89,21 @@ To read at your own pace, open **Transcript** and scroll up or choose **Pause sc
 - **Floating** captions stay where you drop them. Drag them by their background. Point at them for the controls. Click the arrow in the corner or double-click the captions to send them back to the top of that display.
 - Choosing **Notch** or **Floating** in the menu brings the captions to the display with that menu.
 
+### Translate a selection and dictate
+
+These two shortcuts work in other apps, whether or not the Glance menu is open.
+
+- **⌃⌥T** replaces the selected text with its translation into the language under **Translate to**. Glance detects the language of the selection and uses your spoken language when a short text is unclear. The language pack has to be downloaded, but **Translate to** can be off. You can select up to 5,000 characters.
+- **⌃⌥D** starts dictation in your spoken language. Wait for **Listening**, speak, then press it again to type your words at the caret. Stop captions first, since both use the speech model.
+
+A status appears at the notch while Glance works. Press **Esc** to cancel without pasting. If you switch to another app before the text is ready, Glance leaves it on the clipboard instead of typing it there.
+
+macOS asks for **Accessibility** the first time you use either shortcut, because Glance copies the selection and pastes the result for you. Dictation also needs the **Microphone**. Glance borrows the clipboard for a moment and then puts back what was on it. Results are plain text, so formatting in the selection is lost.
+
+Open **Status & shortcuts** in the menu bar to check models and permissions or to change, remove or restore these two shortcuts. VoiceOver uses ⌃⌥ for its own commands, so choose other keys if you use it.
+
+**History** lists up to 200 recent translations, dictated texts and translated captions. It stays in memory until you choose **Clear** there or quit. Clearing the transcript also removes its captions from History.
+
 ### Suggested replies
 
 Open **Copilot** in the menu bar, turn on **Suggest replies** to show the models, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout. The shortcut also works before anyone speaks.
@@ -107,9 +122,9 @@ While captions or a preview are active, Glance prepares the selected provider wi
 
 ### Privacy and limitations
 
-Glance launches with listening off and **System audio** selected. System audio includes sounds from all apps, including notifications. Glance requests microphone access only when you start a mode that uses it. The selection remains in effect until you change it or quit.
+Glance launches with listening off and **System audio** selected. System audio includes sounds from all apps, including notifications. Glance requests microphone access only when you start a mode that uses it or dictate. Dictated audio is never saved. The selection remains in effect until you change it or quit.
 
-Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript in memory until you clear it, successfully start another session or quit. Nothing is written to disk unless you choose **Save…** or turn on **Save to files**. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
+Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript in memory until you clear it, successfully start another session or quit. [History](#translate-a-selection-and-dictate) keeps recent translations in memory across sessions until you clear it or quit. Nothing is written to disk unless you choose **Save…** or turn on **Save to files**. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Draft translations can change as Glance hears more of the sentence. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
@@ -128,7 +143,7 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 ## How it works
 
-[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). [Saved transcripts](mac/Saving.m) are append-only files. The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
+[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). [Saved transcripts](mac/Saving.m) are append-only files. [Quick actions](mac/QuickActions.m) translate a selection and dictate with the same engines, loaded on first use. The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 

@@ -30,5 +30,10 @@
 @property(copy) void (^finish)(BOOL setup);
 @end
 
+// Model and permission status, and the shortcuts for quick actions.
+@interface SettingsPage : MenuPage
+@property(copy) void (^finish)(void);
+@end
+
 // Only distribution builds embed the updater and its signed feed configuration.
 void prepareUpdates(MenuPage *page, CGFloat headerY, BOOL (^busy)(void), BOOL (^hasTranscript)(void));

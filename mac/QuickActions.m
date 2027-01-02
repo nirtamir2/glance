@@ -1,0 +1,357 @@
+#import "QuickActions.h"
+#import "Glance.h"
+#import "Languages.h"
+#import "Phrases.h"
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+
+// Hot keys 1 to 3 belong to captions.
+enum { FirstQuickKey = 4, CancelKey = 9 };
+static EventHotKeyRef quickKeyRefs[2], cancelKey;
+
+static NSString *quickDefault(QuickAction action) {
+    return action == TranslateSelection ? @"TranslateSelectionKeys" : @"DictateKeys";
+}
+
+NSString *quickActionName(QuickAction action) {
+    return action == TranslateSelection ? @"Translate selection" : @"Dictate at the caret";
+}
+
+// An empty dictionary means cleared. Nothing saved means the default.
+static NSDictionary *quickCombo(QuickAction action) {
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:quickDefault(action)];
+    if (saved) return [saved[@"label"] isKindOfClass:NSString.class] ? saved : nil;
+    BOOL translate = action == TranslateSelection;
+    return @{@"code":@(translate ? kVK_ANSI_T : kVK_ANSI_D), @"modifiers":@(controlKey|optionKey),
+             @"label":translate ? @"⌃⌥T" : @"⌃⌥D"};
+}
+
+NSString *quickKeys(QuickAction action) { return quickCombo(action)[@"label"]; }
+
+static OSStatus registerKey(UInt32 code, UInt32 modifiers, UInt32 identifier, EventHotKeyRef *key) {
+    OSStatus result = RegisterEventHotKey(code,modifiers,(EventHotKeyID){'Glnc',identifier},
+                                          GetApplicationEventTarget(),0,key);
+    if (result != noErr) *key = NULL;
+    return result;
+}
+
+static void dropKey(EventHotKeyRef *key) {
+    if (*key) UnregisterEventHotKey(*key);
+    *key = NULL;
+}
+
+void listenForQuickKeys(BOOL on) {
+    for (UInt32 i = 0; i < 2; i++) {
+        dropKey(&quickKeyRefs[i]);
+        NSDictionary *combo = on ? quickCombo((QuickAction)i) : nil;
+        if (combo) registerKey([combo[@"code"] unsignedIntValue],[combo[@"modifiers"] unsignedIntValue],
+                               FirstQuickKey+i,&quickKeyRefs[i]);
+    }
+}
+
+// Ask for the character with Command held. Hebrew and other non-Latin layouts
+// then report the Latin letter printed on the key.
+static NSString *keyLabel(NSEvent *event) {
+    NSDictionary *names = @{@(kVK_Space):@"Space", @(kVK_Return):@"↩", @(kVK_Tab):@"⇥", @(kVK_LeftArrow):@"←",
+                            @(kVK_RightArrow):@"→", @(kVK_UpArrow):@"↑", @(kVK_DownArrow):@"↓"};
+    NSString *name = names[@(event.keyCode)];
+    if (name) return name;
+    NSString *text = [event charactersByApplyingModifiers:NSEventModifierFlagCommand].uppercaseString;
+    if (!text.length) return nil;
+    unichar c = [text characterAtIndex:0];
+    if (c >= NSF1FunctionKey && c <= NSF20FunctionKey) return [NSString stringWithFormat:@"F%d",c-NSF1FunctionKey+1];
+    return c <= ' ' || c == 0x7f || (c >= 0xf700 && c <= 0xf8ff) ? nil : text;
+}
+
+NSString *setQuickKeys(QuickAction action, NSEvent *event) {
+    NSEventModifierFlags flags = event.modifierFlags;
+    const struct { NSEventModifierFlags flag; UInt32 carbon; const char *symbol; } keys[] = {
+        {NSEventModifierFlagControl,controlKey,"⌃"}, {NSEventModifierFlagOption,optionKey,"⌥"},
+        {NSEventModifierFlagShift,shiftKey,"⇧"}, {NSEventModifierFlagCommand,cmdKey,"⌘"}};
+    UInt32 modifiers = 0, held = 0;
+    NSMutableString *label = NSMutableString.string;
+    for (int i = 0; i < 4; i++) {
+        if (!(flags & keys[i].flag)) continue;
+        modifiers |= keys[i].carbon;
+        held++;
+        [label appendString:[NSString stringWithUTF8String:keys[i].symbol]];
+    }
+    // A global shortcut with one modifier would take ⌘C or ⌥E from every app.
+    if (held < 2 || !(modifiers & (controlKey|cmdKey))) return @"Hold two or more of ⌃ ⌥ ⇧ ⌘, with ⌃ or ⌘.";
+    NSString *name = keyLabel(event);
+    if (!name) return @"That key can’t be used. Try a letter or number.";
+    [label appendString:name];
+    UInt32 code = event.keyCode;
+    BOOL captions = modifiers == (optionKey|cmdKey) && (code == kVK_ANSI_G || code == kVK_ANSI_B || code == kVK_ANSI_A);
+    NSDictionary *other = quickCombo(action == TranslateSelection ? DictateAtCaret : TranslateSelection);
+    if (captions || ([other[@"code"] unsignedIntValue] == code && [other[@"modifiers"] unsignedIntValue] == modifiers))
+        return [label stringByAppendingString:@" is already used by Glance."];
+    EventHotKeyRef trial = NULL;
+    if (registerKey(code,modifiers,FirstQuickKey+(UInt32)action,&trial) != noErr)
+        return [label stringByAppendingString:@" is taken. Try another shortcut."];
+    dropKey(&trial);
+    [NSUserDefaults.standardUserDefaults setObject:@{@"code":@(code),@"modifiers":@(modifiers),@"label":label.copy}
+                                            forKey:quickDefault(action)];
+    return nil;
+}
+
+void clearQuickKeys(QuickAction action) {
+    [NSUserDefaults.standardUserDefaults setObject:@{} forKey:quickDefault(action)];
+}
+
+void resetQuickKeys(void) {
+    for (NSUInteger i = 0; i < 2; i++) [NSUserDefaults.standardUserDefaults removeObjectForKey:quickDefault((QuickAction)i)];
+}
+
+BOOL accessibilityAllowed(BOOL ask) {
+    if (!ask) return AXIsProcessTrusted();
+    NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES};
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+// One action at a time. Each start or cancel makes earlier callbacks stale.
+typedef NS_ENUM(NSUInteger, QuickStage) { QuickIdle, QuickCopying, QuickTranslating, QuickStarting, QuickListening, QuickTranscribing, QuickPasting };
+static QuickStage stage;
+static NSUInteger attempt;
+
+static void enter(QuickStage next) {
+    stage = next;
+    // Esc belongs to Glance only while there is something to cancel.
+    BOOL cancels = next != QuickIdle && next != QuickPasting;
+    if (cancels && !cancelKey) registerKey(kVK_Escape,0,CancelKey,&cancelKey);
+    else if (!cancels) dropKey(&cancelKey);
+}
+
+static void leave(NSString *status) {
+    enter(QuickIdle);
+    showStatus(status,NO);
+}
+
+static void after(NSTimeInterval delay, void (^then)(void)) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),then);
+}
+
+static void waitUntil(BOOL (^ready)(void), NSTimeInterval limit, void (^then)(BOOL met)) {
+    if (ready()) then(YES);
+    else if (limit <= 0) then(NO);
+    else after(.02,^{ waitUntil(ready,limit-.02,then); });
+}
+
+static void pressWithCommand(CGKeyCode code) {
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    for (int down = 1; down >= 0; down--) {
+        CGEventRef event = CGEventCreateKeyboardEvent(source,code,down != 0);
+        if (!event) continue;
+        CGEventSetFlags(event,kCGEventFlagMaskCommand);
+        CGEventPost(kCGSessionEventTap,event);
+        CFRelease(event);
+    }
+    if (source) CFRelease(source);
+}
+
+// Borrow the clipboard only around a copy or a paste, never while translating.
+static NSArray<NSPasteboardItem *> *clipboardItems(void) {
+    NSMutableArray *saved = NSMutableArray.array;
+    for (NSPasteboardItem *item in NSPasteboard.generalPasteboard.pasteboardItems) {
+        NSPasteboardItem *copy = NSPasteboardItem.new;
+        for (NSPasteboardType type in item.types) {
+            NSData *data = [item dataForType:type];
+            if (data) [copy setData:data forType:type];
+        }
+        if (copy.types.count) [saved addObject:copy];
+    }
+    return saved;
+}
+
+static void restoreClipboard(NSArray<NSPasteboardItem *> *items) {
+    [NSPasteboard.generalPasteboard clearContents];
+    if (items.count) [NSPasteboard.generalPasteboard writeObjects:items];
+}
+
+static pid_t frontApp(void) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
+
+static void paste(NSString *text, pid_t app, NSString *status) {
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    if (frontApp() != app) {
+        // Never type into an app you have switched to in the meantime.
+        [board clearContents];
+        [board setString:text forType:NSPasteboardTypeString];
+        leave(@"Copied · Press ⌘V to paste");
+        return;
+    }
+    enter(QuickPasting);
+    NSArray *saved = clipboardItems();
+    NSPasteboardItem *item = NSPasteboardItem.new;
+    [item setString:text forType:NSPasteboardTypeString];
+    // Clipboard managers skip items with this marker.
+    [item setString:@"" forType:@"org.nspasteboard.TransientType"];
+    [board clearContents];
+    [board writeObjects:@[item]];
+    NSInteger change = board.changeCount;
+    pressWithCommand(kVK_ANSI_V);
+    after(.25,^{
+        if (board.changeCount == change) restoreClipboard(saved);
+        leave(status);
+    });
+}
+
+static BOOL modifiersReleased(void) {
+    return !(NSEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagOption|
+                                      NSEventModifierFlagShift|NSEventModifierFlagCommand));
+}
+
+// The selection can be in any language. Detection is unreliable for a few
+// words, so those fall back to the spoken language chosen in the menu.
+static NSString *selectionLanguage(NSString *text, NSString *target) {
+    NSString *chosen = LanguageChoice.current.source;
+    if ([chosen isEqual:@"auto"]) chosen = rightToLeft(text) ? @"he" : @"en";
+    NSString *found = CFBridgingRelease(CFStringTokenizerCopyBestStringLanguage((__bridge CFStringRef)text,
+        CFRangeMake(0,(CFIndex)MIN(text.length,400))));
+    if (!found || !speechBase(found) || [speechBase(found) isEqual:speechBase(chosen)]) return chosen;
+    if (text.length >= 40) return found;
+    for (NSString *pack in translationRoute(found,target)) if (!packInstalled(pack)) return chosen;
+    return found;
+}
+
+// Live captions share the translation queue. Going one sentence at a time lets
+// them in between, keeps line breaks and makes Esc take effect quickly.
+static void translateSentences(NSString *text, NSArray<NSValue *> *ranges, NSUInteger next, NSMutableString *output,
+                               NSString *source, NSString *target, pid_t app) {
+    NSUInteger end = next ? NSMaxRange(ranges[next-1].rangeValue) : 0;
+    if (next == ranges.count) {
+        [output appendString:[text substringFromIndex:end]];
+        addToHistory([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],
+                 [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],NO);
+        paste(output,app,@"Translated");
+        return;
+    }
+    NSRange range = ranges[next].rangeValue;
+    [output appendString:[text substringWithRange:NSMakeRange(end,range.location-end)]];
+    NSUInteger current = attempt;
+    translateReply([text substringWithRange:range],source,target,^(NSString *translation) {
+        if (current != attempt) return;
+        if (!translation.length) { leave(@"Couldn’t translate this text"); return; }
+        [output appendString:translation];
+        translateSentences(text,ranges,next+1,output,source,target,app);
+    });
+}
+
+static void translateSelected(NSString *text, pid_t app) {
+    NSCharacterSet *blank = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    if (![text stringByTrimmingCharactersInSet:blank].length) { leave(@"No text selected"); return; }
+    if (text.length > 5000) { leave(@"Select up to 5,000 characters"); return; }
+    LanguageChoice *choice = LanguageChoice.current;
+    NSString *target = choice.target, *source = selectionLanguage(text,target);
+    NSArray *route = translationRoute(source,target);
+    if (!route.count) {
+        leave([NSString stringWithFormat:@"Already in %@",targetNames()[target]]);
+        return;
+    }
+    for (NSString *pack in route) if (!packInstalled(pack)) {
+        leave([NSString stringWithFormat:@"Translation model not ready · %@",packName(pack)]);
+        return;
+    }
+    // Loading another pair would push the live one out of memory.
+    if (captionsActive() && choice.enabled) for (NSString *pack in route) if (![choice.translationPacks containsObject:pack]) {
+        leave([NSString stringWithFormat:@"Stop captions to translate from %@",speechName(source)]);
+        return;
+    }
+    NSMutableArray<NSValue *> *ranges = NSMutableArray.array;
+    [text enumerateSubstringsInRange:NSMakeRange(0,text.length) options:NSStringEnumerationBySentences
+        usingBlock:^(NSString *part, NSRange range, NSRange enclosing, BOOL *stop) {
+            while (range.length && [blank characterIsMember:[text characterAtIndex:range.location]]) { range.location++; range.length--; }
+            while (range.length && [blank characterIsMember:[text characterAtIndex:NSMaxRange(range)-1]]) range.length--;
+            if (range.length) [ranges addObject:[NSValue valueWithRange:range]];
+        }];
+    enter(QuickTranslating);
+    translateSentences(text,ranges,0,NSMutableString.string,source,target,app);
+}
+
+static BOOL needsAccessibility(void) {
+    if (accessibilityAllowed(NO)) return NO;
+    accessibilityAllowed(YES);
+    showStatus(@"Allow Glance in Accessibility, then try again",NO);
+    return YES;
+}
+
+static void startTranslating(void) {
+    if (needsAccessibility()) return;
+    NSUInteger current = ++attempt;
+    enter(QuickCopying);
+    showStatus(@"Translating…",YES);
+    // Keys still held from the shortcut would turn ⌘C into another command.
+    waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
+        if (current != attempt) { enter(QuickIdle); return; }
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        NSArray *saved = clipboardItems();
+        NSInteger before = board.changeCount;
+        pid_t app = frontApp();
+        pressWithCommand(kVK_ANSI_C);
+        waitUntil(^BOOL{ return board.changeCount != before && [board stringForType:NSPasteboardTypeString] != nil; },.8,^(BOOL copied) {
+            NSString *text = copied ? [board stringForType:NSPasteboardTypeString] : nil;
+            // Put the clipboard back even after Esc. The copy was already on its way.
+            if (board.changeCount != before) restoreClipboard(saved);
+            if (current != attempt) enter(QuickIdle);
+            else translateSelected(text,app);
+        });
+    });
+}
+
+static BOOL microphoneDenied(void) {
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    return status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted;
+}
+
+static void startDictating(void) {
+    if (captionsActive()) { showStatus(@"Stop captions to dictate",NO); return; }
+    if (!LanguageChoice.current.speechReady) { showStatus(@"Speech model not ready · Open Glance to download",NO); return; }
+    if (microphoneDenied()) { showStatus(@"Allow Glance in Microphone settings",NO); return; }
+    if (needsAccessibility()) return;
+    NSUInteger current = ++attempt;
+    enter(QuickStarting);
+    showStatus(@"Starting…",YES);
+    startDictation([speechCodes() indexOfObject:LanguageChoice.current.source],^{
+        if (current != attempt) return;
+        enter(QuickListening);
+        showStatus([NSString stringWithFormat:@"Listening · %@ to paste",quickKeys(DictateAtCaret) ?: @"Shortcut"],YES);
+    },^(NSString *speech, NSString *error) {
+        if (current != attempt) return;
+        // Captions show one phrase at a time. Dictation joins them again.
+        NSString *text = [captionPhrases(speech) stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+        if (text.length) addToHistory(text,@"",NO);
+        if (error) {
+            NSString *reason = microphoneDenied() ? @"Allow Glance in Microphone settings" :
+                [error componentsSeparatedByString:@". "].firstObject;
+            leave(text.length ? @"Microphone stopped · Your words are in History" : reason);
+        } else if (!text.length) leave(@"No speech heard");
+        else {
+            pid_t app = frontApp();
+            waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
+                if (current == attempt) paste(text,app,@"Pasted");
+            });
+        }
+    });
+}
+
+static void cancelQuickAction(void) {
+    if (stage == QuickIdle || stage == QuickPasting) return;
+    attempt++;
+    if (stage >= QuickStarting) stopDictation(NO);
+    showStatus(@"Cancelled",NO);
+    // A copy in flight still has to give the clipboard back.
+    if (stage == QuickCopying) dropKey(&cancelKey);
+    else enter(QuickIdle);
+}
+
+void pressedQuickKey(uint32_t identifier) {
+    if (identifier == CancelKey) cancelQuickAction();
+    else if (identifier == FirstQuickKey+TranslateSelection) {
+        if (stage == QuickIdle) startTranslating();
+    } else if (stage == QuickIdle) startDictating();
+    else if (stage == QuickStarting) cancelQuickAction();
+    else if (stage == QuickListening) {
+        enter(QuickTranscribing);
+        showStatus(@"Transcribing…",YES);
+        stopDictation(YES);
+    }
+}

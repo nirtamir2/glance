@@ -63,6 +63,32 @@ static void testStartup(void) {
     NSCAssert(!invalid.permissionReply && !invalid.openedSystem && !invalid.openedMic,@"Invalid input cannot start capture");
 }
 
+@interface TestDictation : Dictation
+@end
+@implementation TestDictation
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+- (NSString *)connectMicrophone { return nil; }
+@end
+
+static void testDictation(void) {
+    __block BOOL ready = NO;
+    __block NSString *heard = nil;
+    TestDictation *sound = TestDictation.new;
+    sound.lines = NSMutableArray.array;
+    sound.ready = ^{ ready = YES; };
+    sound.done = ^(NSString *text, NSString *error) { heard = error ?: text; };
+    [sound begin:0 source:Microphone];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (!ready && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(ready,@"Dictation starts");
+    [sound tell:Partial arg:0 text:@"Draft"];
+    [sound tell:Final arg:0 text:@"First."];
+    [sound tell:Final arg:0 text:@"Second."];
+    [sound end:nil];
+    while (!heard && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert([heard isEqual:@"First. Second."] && !event,@"Dictation returns final words and never reaches captions");
+}
+
 @interface Recognizer ()
 @property NSMutableData *received;
 @end
@@ -221,6 +247,7 @@ static void testEcho(void) {
 int main(void) {
     @autoreleasepool {
         testStartup();
+        testDictation();
         testRouting();
         testEcho();
         puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz clocks, echo and stop.");

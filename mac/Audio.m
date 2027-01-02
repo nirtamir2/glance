@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "QuickActions.h"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardware.h>
 #import <CoreAudio/CATapDescription.h>
@@ -116,10 +117,14 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, Reco
     BOOL running, connected, micTap;
 }
 - (void)end:(NSString *)error;
+- (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text;
 @end
 static Sound *active;
 
 @implementation Sound
+// Captions hear about a session through its events. Dictation overrides this.
+- (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text { post(action,arg,text); }
+
 - (void)drain:(BOOL)flush {
     @autoreleasepool {
         NSError *error = [system drain] ?: [mic drain];
@@ -221,14 +226,14 @@ static Sound *active;
         return;
     }
     connected = YES;
-    post(AudioReady,0,nil);
+    [self tell:AudioReady arg:0 text:nil];
     dispatch_resume(wake);
 }
 
 - (void)load:(NSUInteger)language source:(AudioSource)source {
     dispatch_async(worker,^{
         self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
-            dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
+            dispatch_async(dispatch_get_main_queue(),^{ [self tell:final ? Final : Partial arg:lang text:text]; });
         }];
         // One recognizer on a mix of both loses whole sentences when people
         // talk at once. Give each side its own.
@@ -294,14 +299,52 @@ static Sound *active;
             self->own = nil;
             dispatch_async(dispatch_get_main_queue(),^{
                 if (active == self) active = nil;
-                post(error ? Failed : Stopped,0,error);
+                [self tell:error ? Failed : Stopped arg:0 text:error];
             });
         });
     });
 }
 @end
 
+// One microphone session that returns its words instead of captioning them.
+// It exists only while you dictate.
+@interface Dictation : Sound
+@property(copy) void (^ready)(void);
+@property(copy) void (^done)(NSString *text, NSString *error);
+@property NSMutableArray<NSString *> *lines;
+@end
+static Dictation *dictation;
+
+@implementation Dictation
+- (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text {
+    if (action == AudioReady) self.ready();
+    else if (action == Final) [self.lines addObject:text];
+    else if (action == Stopped || action == Failed) {
+        if (dictation == self) dictation = nil;
+        self.done([self.lines componentsJoinedByString:@" "],action == Failed ? text : nil);
+        self.ready = nil;
+        self.done = nil;
+    }
+}
+@end
+
+void startDictation(NSUInteger language, void (^ready)(void), void (^done)(NSString *text, NSString *error)) {
+    dictation = Dictation.new;
+    dictation.ready = ready;
+    dictation.done = done;
+    dictation.lines = NSMutableArray.array;
+    [dictation begin:language source:Microphone];
+}
+
+void stopDictation(BOOL keep) {
+    Dictation *ending = dictation;
+    // Hand over at once when cancelled, so a new one can start while it closes.
+    if (!keep) dictation = nil;
+    [ending end:nil];
+}
+
 void gc_start(uint64_t language, uint64_t source) {
+    [dictation end:@"Captions started"];
     active = [Sound new];
     [active begin:language source:source];
 }

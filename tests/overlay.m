@@ -15,6 +15,9 @@
 #import "Controls.m"
 #import "Vocabulary.m"
 #import "LanguagePages.m"
+#import "SettingsPage.m"
+#import "QuickActions.m"
+#import "History.m"
 #import "Saving.h"
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
@@ -101,6 +104,7 @@ static void settleMotion(void) {
 #import "notch-motion.m"
 #import "replies.m"
 #import "placement.m"
+#import "quick-actions.m"
 
 static void testWordIntervals(void) {
     NSCAssert([captionPhrases(@"明天去北京。下午三点见！") isEqual:@"明天去北京。\n下午三点见！"],@"Preserve Chinese spacing");
@@ -577,6 +581,7 @@ int main() {
         gc_hide();
         NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
         testReader();
+        testQuickActions();
         testDownloads();
     }
 }

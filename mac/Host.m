@@ -8,6 +8,7 @@
 #import "Notch.h"
 #import "Copilot.h"
 #import "Saving.h"
+#import "QuickActions.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -395,6 +396,52 @@ static NSScreen *dockScreen(void) {
         if (!camera && s.safeAreaInsets.top > 0) camera = s;
     }
     return camera ?: screen;
+}
+
+BOOL captionsActive(void) { return live || starting || finishing; }
+
+// Quick actions report beside the captions, never through them. The panel is
+// created on first use and grows out of the notch or the open captions.
+void showStatus(NSString *text, BOOL busy) {
+    static NSPanel *status;
+    static NSTextField *words;
+    static NSTimer *expiry;
+    if (!status) {
+        status = overlay(NSPanel.class,NSStatusWindowLevel + 1);
+        NSView *tile = NSView.new;
+        tile.wantsLayer = YES;
+        tile.layer.backgroundColor = NSColor.blackColor.CGColor;
+        tile.layer.cornerRadius = 12;
+        tile.layer.cornerCurve = kCACornerCurveContinuous;
+        tile.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        words = [NSTextField labelWithString:@""];
+        words.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+        words.alignment = NSTextAlignmentCenter;
+        words.lineBreakMode = NSLineBreakByTruncatingTail;
+        [tile addSubview:words];
+        status.contentView = tile;
+    }
+    [expiry invalidate];
+    expiry = nil;
+    words.stringValue = text;
+    words.textColor = busy ? [NSColor colorWithSRGBRed:.74 green:.71 blue:1 alpha:1] : NSColor.whiteColor;
+    NSScreen *display = dockScreen();
+    const CGFloat line = 30;
+    CGFloat camera = display.safeAreaInsets.top, top = dockSpot(display).y;
+    CGFloat width = MIN(MAX(220,ceil(words.intrinsicContentSize.width)+40),NSWidth(display.frame)-32);
+    if (panel.visible && surface.docked && !panelMotion.closing) {
+        // Sit below the captions, or below their listening strip.
+        if (surface.notchState == NotchExpanded) top = NSMinY(onScreen(surface.canvas))+notchBleed;
+        camera = 0;
+    } else if (!camera) top += headerHeight(display);
+    else width = MAX(width,NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea)+24);
+    [status setFrame:NSMakeRect(round(NSMidX(display.frame)-width/2),top-line,width,line+camera) display:YES];
+    words.frame = NSMakeRect(16,8,width-32,16);
+    [status orderFrontRegardless];
+    if (!busy) expiry = [NSTimer scheduledTimerWithTimeInterval:text.length > 30 ? 4 : 2 repeats:NO block:^(NSTimer *timer) {
+        expiry = nil;
+        [status orderOut:nil];
+    }];
 }
 
 // Saved by the bottom left corner without replies, which grow downwards.
@@ -973,6 +1020,10 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
+    if (key.id > 3) {
+        if (down) pressedQuickKey(key.id);
+        return noErr;
+    }
     handlingShortcut = YES;
     if (key.id == 3) {
         if (down) toggleReplies();
@@ -1084,6 +1135,7 @@ uint64_t gc_open(void) {
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
                                              GetApplicationEventTarget(),0,&hotKey) != noErr;
+        listenForQuickKeys(YES);
         preparePanel();
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
