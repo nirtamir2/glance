@@ -6,11 +6,11 @@ Package {
     ffi: Ffi {
         symbols: ["gc_*"]
         macos: Link {
-            c_sources: ["mac/Host.m", "mac/Vocabulary.m", "mac/Updates.m", "mac/CopilotSettings.m", "mac/ReplyModel.m", "mac/ReplyCatalog.m", "mac/ReplyLine.m", "mac/PanelMotion.m", "mac/Transcript.m", "mac/Saving.m", "mac/CaptionStream.m", "mac/CaptionFlow.m", "mac/Phrases.m", "mac/Notch.m", "mac/Surface.m", "mac/Controls.m", "mac/LanguagePages.m", "mac/Welcome.m", "mac/Languages.m", "mac/Echo.m", "mac/Speech.m", "mac/Audio.m"]
+            c_sources: ["mac/Host.m", "mac/Vocabulary.m", "mac/Updates.m", "mac/CopilotSettings.m", "mac/ReplyModel.m", "mac/ReplyCatalog.m", "mac/ReplyLine.m", "mac/PanelMotion.m", "mac/Transcript.m", "mac/History.m", "mac/QuickActions.m", "mac/DictationText.m", "mac/SettingsPage.m", "mac/Saving.m", "mac/CaptionStream.m", "mac/CaptionFlow.m", "mac/Phrases.m", "mac/Notch.m", "mac/Surface.m", "mac/Controls.m", "mac/LanguagePages.m", "mac/Welcome.m", "mac/Languages.m", "mac/Echo.m", "mac/Speech.m", "mac/Audio.m"]
             include_dirs: ["mac", ".deps/tinyasr/include", ".deps/sparkle/include"]
             lib_dirs: ["build", ".deps/tinyasr/target/release"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation", "AVFoundation", "CoreAudio", "AudioToolbox", "Carbon", "Accelerate", "QuartzCore", "Security"]
+            frameworks: ["AppKit", "Foundation", "AVFoundation", "CoreAudio", "AudioToolbox", "ApplicationServices", "NaturalLanguage", "Carbon", "Accelerate", "QuartzCore", "Security"]
             libs: ["tinyasr", "glancemt", "c++", "z"]
         }
     }

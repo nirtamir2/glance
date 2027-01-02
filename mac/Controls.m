@@ -4,6 +4,7 @@
 #import "MenuPage.h"
 #import "PanelMotion.h"
 #import "Saving.h"
+#import "QuickActions.h"
 #import <QuartzCore/QuartzCore.h>
 
 void drawSymbol(NSString *name, NSColor *ink, NSRect box) {
@@ -78,7 +79,7 @@ void drawSymbol(NSString *name, NSColor *ink, NSRect box) {
     BOOL row = (primary && !_centered) || history;
     BOOL hot = self.enabled && (_hovered || self.highlighted);
     NSColor *ink = rgb(!self.enabled ? 0x8c8d9a : primary ? 0x151426 :
-        _danger ? 0xffaaa8 : history || self.tag == Preview ? 0xc4bfff : 0xe0e0e8);
+        _danger ? 0xffaaa8 : history || self.tag == Preview || (_filled && _active) ? 0xc4bfff : 0xe0e0e8);
     NSColor *fill = primary ? rgb(_active ? 0xffb3aa : 0xb9b3ff) :
         (history || nav || _filled) ? rgb(0x29292f) : _danger ? rgb(0x3c272b) : NSColor.clearColor;
     NSBezierPath *base = roundBox(self.bounds,primary ? 10 : 7);
@@ -210,18 +211,21 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 @property CaptureButton *start;
 @property MenuAction *sample, *clipButton, *save, *clear, *readerButton;
 @property MenuAction *history, *previous, *next;
-@property MenuRow *languageRow, *translationRow, *placementRow, *transcriptRow;
+@property MenuRow *languageRow, *translationRow, *placementRow, *transcriptRow, *shortcutRow;
 @property MenuPage *translationPage, *placementPage, *transcriptPage;
 @property NSTextField *summary, *translationNote, *placementNote, *saveNote;
 @property NSBox *transcriptDivider;
 @property NSSwitch *translate, *autosave;
-@property NSPopUpButton *folder;
+@property NSPopUpButton *folder, *input;
 @property LanguageList *targets;
 @property NSUInteger captionCount;
 @property BOOL capturing, noMicrophone;
 // The languages and the input are locked while a session runs.
 @property BOOL editable;
 @property LanguageDownload *download;
+@property BOOL downloadingDictation;
+@property(weak) DictationPage *dictationPage;
+@property NSString *dictationError;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *idleNote, *idleShortcut;
 @property NSArray *downloading, *listedSources;
@@ -277,6 +281,18 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     [back setAccessibilityLabel:@"Back"];
     [self text:title frame:NSMakeRect(45,height-39,290,20) size:15 color:0xf7f7fa];
 }
+- (NSSwitch *)toggle:(NSString *)label in:(MenuPage *)page y:(CGFloat)y action:(SEL)action {
+    NSTextField *title = [page text:label frame:NSMakeRect(17,y+3,250,18) size:13 color:0xf3f3f6];
+    [title setAccessibilityElement:NO];
+    NSSwitch *control = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,y,40,25)];
+    control.controlSize = NSControlSizeSmall;
+    control.target = self;
+    control.action = action;
+    [control setAccessibilityLabel:label];
+    [page.view addSubview:control];
+    return control;
+}
+
 @end
 
 @implementation Controls
@@ -289,18 +305,6 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     row.bordered = NO;
     [self.view addSubview:row];
     return row;
-}
-
-- (NSSwitch *)toggle:(NSString *)label in:(MenuPage *)page y:(CGFloat)y action:(SEL)action {
-    NSTextField *title = [page text:label frame:NSMakeRect(17,y+3,250,18) size:13 color:0xf3f3f6];
-    [title setAccessibilityElement:NO];
-    NSSwitch *control = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,y,40,25)];
-    control.controlSize = NSControlSizeSmall;
-    control.target = self;
-    control.action = action;
-    [control setAccessibilityLabel:label];
-    [page.view addSubview:control];
-    return control;
 }
 
 - (NSTextField *)note:(NSRect)frame in:(MenuPage *)page {
@@ -368,10 +372,10 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 - (void)makeTranscriptPage {
     MenuPage *page = _transcriptPage = MenuPage.new;
     page.staysOpen = YES;
-    [page makeView:212 title:@"Transcripts" back:self action:@selector(goBack:)];
-    _autosave = [self toggle:@"Save to files" in:page y:130 action:@selector(toggleSaving:)];
-    [page text:@"Folder" frame:NSMakeRect(17,95,90,18) size:13 color:0xf3f3f6];
-    _folder = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(104,90,237,28) pullsDown:YES];
+    [page makeView:268 title:@"Transcripts" back:self action:@selector(goBack:)];
+    _autosave = [self toggle:@"Save to files" in:page y:186 action:@selector(toggleSaving:)];
+    [page text:@"Folder" frame:NSMakeRect(17,151,90,18) size:13 color:0xf3f3f6];
+    _folder = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(104,146,237,28) pullsDown:YES];
     _folder.font = [NSFont systemFontOfSize:13];
     _folder.bordered = NO;
     _folder.alignment = NSTextAlignmentRight;
@@ -383,26 +387,68 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     [_folder itemAtIndex:1].target = [_folder itemAtIndex:2].target = self;
     [_folder setAccessibilityLabel:@"Transcript folder"];
     [page.view addSubview:_folder];
-    [page divider:78];
-    _saveNote = [self note:NSMakeRect(17,15,320,50) in:page];
+    [page divider:134];
+    _saveNote = [self note:NSMakeRect(17,71,320,50) in:page];
+    MenuAction *past = [page button:@"History" symbol:@"clock.arrow.circlepath" frame:NSMakeRect(18,12,318,40) action:Language];
+    past.target = self;
+    past.action = @selector(openHistory:);
+    past.filled = past.centered = YES;
+    past.toolTip = @"Translations and dictation from this session";
 }
 
+// Keep the device UID separate from its display name. Two headsets can have
+// identical names, and a missing device may come back with a new numeric ID.
+- (void)refreshInputs {
+    NSDictionary<NSString *,NSString *> *names = microphoneNames();
+    NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:MicrophonePreference];
+    [_input removeAllItems];
+    [_input addItemWithTitle:@"System default"];
+    NSArray *uids = [names.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSComparisonResult order = [names[a] localizedStandardCompare:names[b]];
+        return order == NSOrderedSame ? [a compare:b] : order;
+    }];
+    for (NSString *uid in uids) {
+        NSString *title = names[uid];
+        for (int n = 2; [_input itemWithTitle:title]; n++)
+            title = [NSString stringWithFormat:@"%@ (%d)",names[uid],n];
+        [_input addItemWithTitle:title];
+        _input.lastItem.representedObject = uid;
+    }
+    if (selected.length && !names[selected]) {
+        [_input addItemWithTitle:@"Unavailable"];
+        _input.lastItem.representedObject = selected;
+        _input.lastItem.enabled = NO;
+    }
+    [_input selectItemAtIndex:selected.length ? [_input indexOfItemWithRepresentedObject:selected] : 0];
+    _input.toolTip = selected.length && !names[selected] ? @"Reconnect your microphone or choose another input." :
+        @"Used for captions and dictation. Changes apply next time you start.";
+}
+- (void)inputsWillOpen:(NSNotification *)note { [self refreshInputs]; }
+- (void)chooseInput:(NSPopUpButton *)sender {
+    if (!_editable) return;
+    [NSUserDefaults.standardUserDefaults setObject:sender.selectedItem.representedObject forKey:MicrophonePreference];
+    [self refreshInputs];
+}
+- (void)viewWillAppear {
+    [super viewWillAppear];
+    [self refreshInputs];
+}
 - (void)loadView {
-    [self makeView:355];
+    [self makeView:431];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,311,32,32);
+    icon.frame = NSMakeRect(15,387,32,32);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(52,318,118,20) size:15 color:0xf7f7fa];
-    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,312,85,30) action:SuggestReply];
+    [self text:@"Glance" frame:NSMakeRect(52,394,118,20) size:15 color:0xf7f7fa];
+    MenuAction *copilot = [self button:@"Copilot" symbol:@"arrowshape.turn.up.left" frame:NSMakeRect(217,388,85,30) action:SuggestReply];
     prepareUpdates(self, NSMinY(copilot.frame), ^BOOL{
         return !self.editable || self.download != nil;
     }, ^BOOL{ return !self.clear.hidden && self.clear.enabled; });
     copilot.toolTip = @"Set up suggested replies and choose a model";
     copilot.action = @selector(openCopilot:);
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,311,32,32) action:Quit];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(310,387,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,237,322,64)];
+    _start = [[CaptureButton alloc] initWithFrame:NSMakeRect(16,313,322,64)];
     _start.title = @"Start captions";
     _start.symbol = @"play.fill";
     _start.target = self;
@@ -413,19 +459,35 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     _sources = [NSSegmentedControl segmentedControlWithLabels:@[sourceName(SystemSound),sourceName(Microphone),sourceName(BothSources)]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(act:)];
     _sources.tag = InputSource;
-    _sources.frame = NSMakeRect(18,196,318,32);
+    _sources.frame = NSMakeRect(18,272,318,32);
     _sources.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _sources.segmentDistribution = NSSegmentDistributionFillEqually;
     _sources.selectedSegmentBezelColor = rgb(0x5d5596);
     [_sources setAccessibilityLabel:@"Audio source"];
     [self.view addSubview:_sources];
+    [self text:@"Microphone" frame:NSMakeRect(21,241,97,18) size:12 color:0xadadba];
+    _input = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(117,237,222,28) pullsDown:NO];
+    _input.bordered = NO;
+    _input.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _input.alignment = NSTextAlignmentRight;
+    _input.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _input.autoenablesItems = NO;
+    _input.target = self;
+    _input.action = @selector(chooseInput:);
+    [_input setAccessibilityLabel:@"Microphone for captions and dictation"];
+    [_input addItemWithTitle:@"System default"];
+    [self.view addSubview:_input];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inputsWillOpen:)
+        name:NSPopUpButtonWillPopUpNotification object:_input];
 
     // What you set once lives a step deeper, with its current value in view.
-    _languageRow = [self row:@"Languages" symbol:@"waveform.and.mic" y:142 action:@selector(openLanguages:)];
-    _translationRow = [self row:@"Translation" symbol:@"translate" y:100 action:@selector(openTranslation:)];
-    _placementRow = [self row:@"Placement" symbol:@"macwindow" y:58 action:@selector(openPlacement:)];
-    _transcriptRow = [self row:@"Transcripts" symbol:@"doc.text" y:16 action:@selector(openTranscripts:)];
-    _languageRow.first = _transcriptRow.last = YES;
+    _languageRow = [self row:@"Languages" symbol:@"waveform.and.mic" y:184 action:@selector(openLanguages:)];
+    _translationRow = [self row:@"Translation" symbol:@"translate" y:142 action:@selector(openTranslation:)];
+    _placementRow = [self row:@"Placement" symbol:@"macwindow" y:100 action:@selector(openPlacement:)];
+    _transcriptRow = [self row:@"Transcripts" symbol:@"doc.text" y:58 action:@selector(openTranscripts:)];
+    _shortcutRow = [self row:@"Shortcuts" symbol:@"command" y:16 action:@selector(openShortcuts:)];
+    _languageRow.first = _shortcutRow.last = YES;
+    [self refreshShortcuts];
     _editable = YES;
     [self makeTranslationPage];
     [self makePlacementPage];
@@ -526,6 +588,7 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
         (ready ? @"Translation failed · Captions ready" : @"Download failed · Hover for details") :
         !ready ? @"Download once to use offline" : missing ? @"Translation needs a download" : _idleNote;
     _start.needsDisplay = YES;
+    [_dictationPage download:_download forDictation:_downloadingDictation error:_dictationError];
     [_welcome download:_download error:_downloadError];
 }
 
@@ -533,12 +596,32 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     [_download cancel];
     _download = nil;
     _downloading = nil;
+    _downloadingDictation = NO;
     _downloadError = nil;
     [_progressTimer invalidate];
     _progressTimer = nil;
 }
 
 - (LanguageDownload *)newDownload { return LanguageDownload.new; }
+
+- (void)downloadPacks:(NSArray *)packs forDictation:(BOOL)dictation speechFirst:(BOOL)speech {
+    _downloading = packs;
+    _downloadingDictation = dictation;
+    _download = [self newDownload];
+    [_download start:packs completion:^(NSString *error) {
+        [self cancelDownload];
+        if (dictation) self.dictationError = error;
+        else self.downloadError = error;
+        if (speech && !error) [self fetchSelection];
+        else {
+            [self refreshDownload];
+            if (!error && (!dictation || LanguageChoice.current.translationReady)) post(Translate,0,nil);
+        }
+    }];
+    _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
+        [self refreshDownload];
+    }];
+}
 
 - (void)fetchSelection {
     LanguageChoice *choice = LanguageChoice.current;
@@ -547,22 +630,8 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     // Changing a target during the speech download must not restart speech.
     if (_download && [_downloading isEqual:packs]) return;
     [self cancelDownload];
-    if (speech || (choice.enabled && !choice.translationReady)) {
-        _downloading = packs;
-        _download = [self newDownload];
-        [_download start:packs completion:^(NSString *error) {
-            [self cancelDownload];
-            self.downloadError = error;
-            if (speech && !error) [self fetchSelection];
-            else {
-                [self refreshDownload];
-                if (!error) post(Translate,0,nil);
-            }
-        }];
-        _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
-            [self refreshDownload];
-        }];
-    }
+    if (speech || (choice.enabled && !choice.translationReady))
+        [self downloadPacks:packs forDictation:NO speechFirst:speech];
     [self refreshDownload];
 }
 
@@ -616,6 +685,42 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 - (void)openTranslation:(id)sender { [self showPage:_translationPage]; }
 - (void)openPlacement:(id)sender { [self showPage:_placementPage]; }
 - (void)openTranscripts:(id)sender { [self showPage:_transcriptPage]; }
+- (void)openHistory:(id)sender {
+    [popover performClose:nil];
+    showHistory();
+}
+
+- (void)refreshShortcuts {
+    NSMutableArray *keys = NSMutableArray.array;
+    for (QuickAction action=TranslateSelection; action<PasteLastDictation; action++) if (quickKeys(action)) [keys addObject:quickKeys(action)];
+    _shortcutRow.value = [keys componentsJoinedByString:@"  "];
+}
+- (void)openShortcuts:(id)sender {
+    SettingsPage *page = SettingsPage.new;
+    page.staysOpen = YES;
+    page.changed = ^{ [self refreshShortcuts]; };
+    page.configure = ^{ [self openDictation]; };
+    page.finish = ^{ [self showPage:self]; };
+    [self showPage:page];
+}
+
+- (void)openDictation {
+    DictationPage *page = DictationPage.new;
+    _dictationPage = page;
+    page.staysOpen = YES;
+    page.finish = ^{ [self openShortcuts:nil]; };
+    page.changed = ^{ self.dictationError = nil; [self refreshShortcuts]; [self refreshDownload]; };
+    page.fetch = ^(NSArray *packs) {
+        if (self.downloadingDictation) [self cancelDownload];
+        else if (!self.download) {
+            self.dictationError = nil;
+            [self downloadPacks:packs forDictation:YES speechFirst:NO];
+        }
+        [self refreshDownload];
+    };
+    [self showPage:page];
+    [self refreshDownload];
+}
 
 - (void)openLanguages:(id)sender {
     LanguagesPage *page = LanguagesPage.new;
@@ -774,6 +879,7 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     }
     [self cancelClear];
     NSUInteger arg = kind == Position ? ((LayoutChoice *)control).location : 0;
+    if (kind == Clear) forgetCaptions();
     if (kind == Position) placeCaptions(arg);
     if (kind == Toggle || kind == SaveText || kind == ReadTranscript) [popover performClose:nil];
     post(kind,arg,nil);
@@ -844,11 +950,11 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     BOOL fallback = controls.noMicrophone && source == BothSources;
     controls.idleNote = fallback && live ? @"Mac audio only · No microphone" : [NSString stringWithFormat:@"%@ · %@",sourceName(source),
         finishing ? @"Finishing…" : starting ? @"Starting…" : live ? @"Listening" : @"On device"];
-    controls.editable = controls.sources.enabled = !live && !starting && !finishing;
+    controls.editable = controls.input.enabled = controls.sources.enabled = !live && !starting && !finishing;
     controls.sources.selectedSegment = source;
     NSString *locked = controls.sources.enabled ? nil : @"Stop captions to change the audio source.";
     [controls.sources setToolTip:locked ?: @"Capture Mac audio only. Microphone off." forSegment:SystemSound];
-    [controls.sources setToolTip:locked ?: @"Use the default microphone. Glance asks for access when you start." forSegment:Microphone];
+    [controls.sources setToolTip:locked ?: @"Use the microphone selected below. Glance asks for access when you start." forSegment:Microphone];
     [controls.sources setToolTip:locked ?: @"Caption the other side and add your own words to the transcript as Me. Headphones work best." forSegment:BothSources];
     controls.readerButton.enabled = count > 0 || live;
     controls.history.shortcut = hasHistoryKey ? @"⌥⌘B" : @"";

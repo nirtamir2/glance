@@ -8,6 +8,7 @@
 #import "Notch.h"
 #import "Copilot.h"
 #import "Saving.h"
+#import "QuickActions.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -287,6 +288,7 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
 static void watchMenu(BOOL enabled) {
     if (!enabled) {
         leftNotchAt = 0;
+        surface.meter = nil;
         [menuWatch invalidate];
         menuWatch = nil;
         surface.revealMenu = surface.showHint = NO;
@@ -294,7 +296,17 @@ static void watchMenu(BOOL enabled) {
     } else {
         revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
         if (!menuWatch) menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.055 repeats:YES
-            block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags); }];
+            block:^(NSTimer *timer) {
+                revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+                if (surface.docked && live && !reading && !starting && !finishing &&
+                    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+                    if (!surface.meter) surface.meter = InputBars.new;
+                    if ([surface.meter sample:captionLevel()]) surface.needsDisplay = YES;
+                } else if (surface.meter) {
+                    surface.meter = nil;
+                    surface.needsDisplay = YES;
+                }
+            }];
     }
 }
 
@@ -413,6 +425,171 @@ static NSScreen *dockScreen(void) {
     return camera ?: screen;
 }
 
+BOOL captionsActive(void) { return live || starting || finishing; }
+
+// Quick actions report beside the captions, never through them. The panel is
+// created on first use and grows out of the notch or the open captions.
+static NSPanel *quickPanel;
+static NSTimer *quickExpiry;
+static NSTextField *quickStatus, *quickHint, *spokenPreview, *translatedPreview;
+@interface DictationMeter : NSImageView
+@property InputBars *bars;
+@end
+@implementation DictationMeter
+- (void)drawRect:(NSRect)dirty {
+    if (!_bars) { [super drawRect:dirty]; return; }
+    [self.contentTintColor setFill];
+    [_bars drawAt:NSMakePoint(0,NSMidY(self.bounds))];
+}
+@end
+
+static DictationMeter *quickMic;
+static NSTimer *levelTimer;
+static BOOL waitingForWords;
+static CaptionStream *spokenStream, *translatedStream;
+
+static void prepareQuickPanel(void) {
+    [quickExpiry invalidate];
+    quickExpiry = nil;
+    if (quickPanel) return;
+    quickPanel = overlay(NSPanel.class,NSStatusWindowLevel + 1);
+    NSView *tile = NSView.new;
+    tile.wantsLayer = YES;
+    tile.layer.backgroundColor = NSColor.blackColor.CGColor;
+    tile.layer.cornerRadius = 16;
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    tile.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    quickPanel.contentView = tile;
+    quickMic = [DictationMeter imageViewWithImage:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:nil]];
+    quickMic.contentTintColor = [NSColor colorWithSRGBRed:.77 green:.75 blue:1 alpha:1];
+    [tile addSubview:quickMic];
+    quickStatus = [NSTextField labelWithString:@""];
+    quickStatus.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    quickHint = [NSTextField labelWithString:@""];
+    quickHint.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    quickHint.textColor = [NSColor colorWithWhite:.72 alpha:1];
+    quickHint.alignment = NSTextAlignmentRight;
+    spokenPreview = [NSTextField labelWithString:@""];
+    spokenPreview.font = [NSFont systemFontOfSize:17 weight:NSFontWeightMedium];
+    spokenPreview.textColor = NSColor.whiteColor;
+    translatedPreview = [NSTextField labelWithString:@""];
+    translatedPreview.font = spokenPreview.font;
+    translatedPreview.textColor = [NSColor colorWithSRGBRed:.47 green:.9 blue:.72 alpha:1];
+    for (NSTextField *field in @[quickStatus,quickHint,spokenPreview,translatedPreview]) {
+        field.lineBreakMode = field == spokenPreview || field == translatedPreview ?
+            NSLineBreakByTruncatingHead : NSLineBreakByTruncatingTail;
+        [tile addSubview:field];
+    }
+    spokenStream = [[CaptionStream alloc] initWithField:spokenPreview translation:NO];
+    translatedStream = [[CaptionStream alloc] initWithField:translatedPreview translation:YES];
+}
+
+static CGFloat quickWidth, quickHeight;
+static CGFloat sizeQuickPanel(CGFloat width, CGFloat height) {
+    quickWidth = width;
+    quickHeight = height;
+    NSScreen *display = dockScreen();
+    CGFloat camera = display.safeAreaInsets.top, top = dockSpot(display).y;
+    width = MIN(width,NSWidth(display.frame)-32);
+    // Leave room for the caption, even when it grows to include replies.
+    BOOL separate = captionsActive();
+    quickPanel.contentView.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
+        (separate ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);
+    if (separate) {
+        NSRect area = display.visibleFrame;
+        camera = 0;
+        top = NSMinY(area)+24+height;
+        NSRect below = NSMakeRect(NSMidX(area)-width/2,top-height,width,height+12);
+        if (NSIntersectsRect(below,onScreen(surface.canvas))) top = NSMaxY(area)-24;
+    } else if (panel.visible && surface.docked && !panelMotion.closing) {
+        if (surface.notchState == NotchExpanded) top = NSMinY(onScreen(surface.canvas))+notchBleed;
+        camera = 0;
+    } else if (!camera) top += headerHeight(display);
+    else width = MAX(width,NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea)+24);
+    NSRect frame = NSMakeRect(round(NSMidX(display.frame)-width/2),top-height,width,height+camera);
+    if (!NSEqualRects(frame,quickPanel.frame)) [quickPanel setFrame:frame display:NO];
+    return width;
+}
+
+void showStatus(NSString *text, BOOL busy) {
+    prepareQuickPanel();
+    [levelTimer invalidate];
+    levelTimer = nil;
+    quickMic.bars = nil;
+    [spokenStream reset];
+    [translatedStream reset];
+    spokenPreview.stringValue = translatedPreview.stringValue = @"";
+    quickHint.hidden = quickMic.hidden = spokenPreview.hidden = translatedPreview.hidden = YES;
+    quickStatus.stringValue = text;
+    quickStatus.alignment = NSTextAlignmentCenter;
+    quickStatus.textColor = busy ? quickMic.contentTintColor : NSColor.whiteColor;
+    CGFloat width = sizeQuickPanel(MAX(220,ceil(quickStatus.intrinsicContentSize.width)+40),30);
+    quickStatus.frame = NSMakeRect(16,8,width-32,16);
+    [quickPanel orderFrontRegardless];
+    if (!busy) quickExpiry = [NSTimer scheduledTimerWithTimeInterval:text.length > 30 ? 4 : 2 repeats:NO block:^(NSTimer *timer) {
+        quickExpiry = nil;
+        [quickPanel orderOut:nil];
+    }];
+}
+
+static void updatePreview(NSTextField *field, CaptionStream *stream, NSString *text) {
+    if ([field.stringValue isEqual:text]) return;
+    BOOL rtl = rightToLeft(text);
+    field.baseWritingDirection = rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+    field.alignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    field.stringValue = text;
+    [stream updateAnimated:YES];
+}
+
+static void refreshDictationLevel(void) {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        if (quickMic.bars) {
+            quickMic.bars = nil;
+            quickMic.needsDisplay = YES;
+        }
+    } else {
+        if (!quickMic.bars) quickMic.bars = InputBars.new;
+        if ([quickMic.bars sample:dictationLevel()]) quickMic.needsDisplay = YES;
+    }
+    if (waitingForWords) updatePreview(spokenPreview,spokenStream,
+        dictationSilent() ? @"No mic signal · Check your input" : @"Listening…");
+}
+
+// A fixed row per language keeps the newest words in view without resizing on
+// every partial. Only the final text is ever sent to the destination app.
+void showDictation(NSString *words, NSString *translated, NSString *target, NSString *hint, BOOL recording) {
+    prepareQuickPanel();
+    CGFloat height = target ? 96 : 70;
+    CGFloat width = sizeQuickPanel(captionWidth,height);
+    quickHint.hidden = quickMic.hidden = spokenPreview.hidden = NO;
+    translatedPreview.hidden = !target;
+    quickMic.frame = NSMakeRect(16,height-26,18,18);
+    quickStatus.textColor = quickMic.contentTintColor;
+    quickStatus.alignment = NSTextAlignmentLeft;
+    quickStatus.stringValue = target ? [@"Dictate → " stringByAppendingString:targetNames()[target]] : @"Dictation";
+    quickHint.stringValue = [hint stringByAppendingString:@"  ·  Esc to cancel"];
+    CGFloat hintWidth = MIN(ceil(quickHint.intrinsicContentSize.width)+4,width*.56);
+    quickStatus.frame = NSMakeRect(38,height-25,width-hintWidth-60,16);
+    quickHint.frame = NSMakeRect(width-16-hintWidth,height-25,hintWidth,16);
+    spokenPreview.frame = NSMakeRect(16,height-56,width-32,23);
+    translatedPreview.frame = NSMakeRect(16,14,width-32,23);
+    waitingForWords = !words.length;
+    if (recording && !levelTimer) {
+        levelTimer = [NSTimer scheduledTimerWithTimeInterval:.055 repeats:YES block:^(NSTimer *timer) {
+            refreshDictationLevel();
+        }];
+    } else if (!recording) {
+        [levelTimer invalidate];
+        levelTimer = nil;
+        quickMic.bars = nil;
+        quickMic.needsDisplay = YES;
+    }
+    if (words.length || !recording) updatePreview(spokenPreview,spokenStream,words.length ? words : @"Finishing…");
+    else refreshDictationLevel();
+    updatePreview(translatedPreview,translatedStream,target && words.length ? translated ?: @"" : @"");
+    if (!quickPanel.visible) [quickPanel orderFrontRegardless];
+}
+
 // Saved by the bottom left corner without replies, which grow downwards.
 static NSPoint floatingSpot(CGFloat captions, CGFloat height, NSScreen **display) {
     checkScreen();
@@ -521,6 +698,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
     [surface setBoundsOrigin:NSMakePoint(-side,-below)];
     surface.docked = dock;
+    if (quickPanel.visible && captionsActive()) sizeQuickPanel(quickWidth,quickHeight);
     surface.floating = floating && !strip;
     surface.menuHeight = inset;
     surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
@@ -825,7 +1003,7 @@ static void offerReply(NSString *answer, NSUInteger end, NSString *source) {
     NSString *target = LanguageChoice.current.target;
     if (!bilingual || sameLanguage(source,target) || !targetNames()[target]) return;
     NSUInteger turn = replyTurn;
-    translateReply(answer,source,target,^(NSString *text) {
+    translateSpeech(answer,source,target,YES,^(NSString *text) {
         if (turn == replyTurn && text.length) showReply(answer,text,ReplyReady);
     });
 }
@@ -1021,6 +1199,10 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
+    if (key.id > 3) {
+        handleQuickKey(key.id,down,GetEventTime(event));
+        return noErr;
+    }
     handlingShortcut = YES;
     if (key.id == 3) {
         if (down) toggleReplies();
@@ -1175,6 +1357,8 @@ uint64_t gc_open(void) {
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
                                              GetApplicationEventTarget(),0,&hotKey) != noErr;
+        dictationTarget(nil);
+        listenForQuickKeys(YES);
         preparePanel();
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
@@ -1208,6 +1392,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         starting = preparing;
         live = recording;
         if (changed) {
+            if (recording || preparing) stopReadingTranslation();
             sampleReady = NO;
             clearReplies();
             if (preparing) noMicrophone = NO;
@@ -1233,6 +1418,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
         }
         finishing = stopping;
+        if (quickPanel.visible) sizeQuickPanel(quickWidth,quickHeight);
         if (ended) reportSavingProblem();
         if (changed || stopping) updateReplyShortcut();
         bilingual = showTranslation;

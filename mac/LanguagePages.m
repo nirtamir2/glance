@@ -181,6 +181,11 @@ LanguageList *spokenList(NSRect frame) {
     list.name = ^(NSString *code) { return speechName(code); };
     list.codes = byName(codes,list.name);
     NSMutableOrderedSet *top = [NSMutableOrderedSet orderedSetWithArray:choice.sources];
+    // Preserve the chosen order, then show every language usable offline,
+    // including other languages in a shared pack. Freeze order until reopening.
+    NSSet *installed = [NSSet setWithArray:installedPacks()];
+    for (NSString *code in list.codes)
+        if ([installed containsObject:speechPack(code)]) [top addObject:code];
     [top addObjectsFromArray:systemLanguages()];
     [top addObjectsFromArray:@[@"en",@"es"]];
     list.suggested = top.array;
@@ -188,7 +193,7 @@ LanguageList *spokenList(NSRect frame) {
     // Languages that share a pack cost nothing extra.
     list.detail = ^NSString *(NSString *code) {
         NSString *pack = speechPack(code);
-        if (packInstalled(pack)) return @"";
+        if (packInstalled(pack)) return @"Ready";
         if (![choice.sources containsObject:code] && [choice.speechPacks containsObject:pack]) return @"Included";
         return packSize(downloadBytes(@[pack]));
     };

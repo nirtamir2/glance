@@ -5,7 +5,7 @@ static void pumpReplyEvents(void) {
 }
 
 static void (^finishTranslation)(NSString *);
-void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
+void translateSpeech(NSString *text, NSString *source, NSString *target, BOOL final, void (^done)(NSString *)) {
     finishTranslation = done;
 }
 

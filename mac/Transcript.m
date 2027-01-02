@@ -1,30 +1,15 @@
 #import "Glance.h"
-#import "PanelMotion.h"
+#import "Transcript.h"
 #import <QuartzCore/QuartzCore.h>
 
-// The reader mirrors committed lines only while open. Pause freezes even late
-// translations. Returning to live requests a fresh snapshot from the session.
-@interface TranscriptReader : NSObject <NSWindowDelegate>
-@property NSPanel *window;
-@property NSScrollView *scroll;
-@property NSTextView *text;
-@property NSTextField *status;
-@property NSButton *follow;
-@property NSMutableArray<NSNumber *> *offsets;
-@property PanelMotion *motion;
-@property BOOL paused, listening, pendingScroll;
-@property CGFloat lastOrigin;
-@property NSUInteger count;
-@end
-
-@implementation TranscriptReader
-- (instancetype)init {
+@implementation ReaderWindow
+- (instancetype)initWithTitle:(NSString *)title autosave:(NSString *)name {
     if (!(self = [super init])) return nil;
     _window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,490,408)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|
                   NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
-    _window.title = @"Glance · Transcript";
+    _window.title = title;
     _window.delegate = self;
     _window.hidesOnDeactivate = NO;
     _window.releasedWhenClosed = NO;
@@ -34,7 +19,7 @@
     _window.backgroundColor = [NSColor colorWithWhite:.085 alpha:1];
     _window.animationBehavior = NSWindowAnimationBehaviorNone;
     [_window center];
-    [_window setFrameAutosaveName:@"GlanceTranscript"];
+    [_window setFrameAutosaveName:name];
     _motion = PanelMotion.new;
     NSView *content = _window.contentView;
     content.wantsLayer = YES;
@@ -54,7 +39,6 @@
     _text.textContainer.widthTracksTextView = YES;
     _text.textContainerInset = NSMakeSize(15,14);
     _text.allowsUndo = NO;
-    [_text setAccessibilityLabel:@"Completed captions"];
     _scroll.documentView = _text;
     [content addSubview:_scroll];
     NSBox *divider = [[NSBox alloc] initWithFrame:NSMakeRect(18,53,width-36,1)];
@@ -66,7 +50,7 @@
     _status.textColor = NSColor.secondaryLabelColor;
     _status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     [content addSubview:_status];
-    _follow = [NSButton buttonWithTitle:@"Pause scrolling" target:self action:@selector(toggleFollow:)];
+    _follow = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleFollow:)];
     _follow.frame = NSMakeRect(width-160,10,146,34);
     _follow.bordered = NO;
     _follow.wantsLayer = YES;
@@ -74,6 +58,65 @@
     _follow.layer.cornerCurve = kCACornerCurveContinuous;
     _follow.autoresizingMask = NSViewMinXMargin;
     [content addSubview:_follow];
+    return self;
+}
+- (void)label:(NSString *)label strong:(BOOL)strong {
+    NSColor *accent = [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1];
+    _follow.layer.backgroundColor = (strong ? accent : [NSColor colorWithWhite:.17 alpha:1]).CGColor;
+    _follow.attributedTitle = [[NSAttributedString alloc] initWithString:label attributes:@{
+        NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName:strong ? [NSColor colorWithWhite:.1 alpha:1] : accent}];
+    [_follow setAccessibilityLabel:label];
+}
+- (void)clear { _text.string = @""; }
+- (void)toggleFollow:(id)sender {}
+- (BOOL)hidden { return !_window.visible || _motion.closing; }
+- (void)present {
+    BOOL show = self.hidden;
+    [_window makeKeyAndOrderFront:nil];
+    if (show) [_motion show:_window.contentView from:NSMakePoint(NSMidX(_window.contentView.bounds),NSHeight(_window.contentView.bounds))];
+}
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    [_motion dismiss:sender.contentView completion:^{ [sender close]; }];
+    return NO;
+}
+- (void)windowWillClose:(NSNotification *)note {
+    [_motion reset:_window.contentView];
+    [self clear];
+}
+@end
+
+NSAttributedString *readerPair(NSString *original, NSString *translated, BOOL mine) {
+    NSMutableAttributedString *pair = NSMutableAttributedString.new;
+    for (NSString *line in @[original,translated]) {
+        if (!line.length) continue;
+        BOOL secondary = pair.length > 0;
+        NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
+        style.alignment = NSTextAlignmentNatural;
+        style.paragraphSpacing = secondary || !translated.length ? 15 : 4;
+        style.lineSpacing = 2;
+        NSColor *ink = secondary ? [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1] : NSColor.labelColor;
+        if (mine) ink = [NSColor colorWithSRGBRed:.45 green:.88 blue:.68 alpha:secondary ? .8 : 1];
+        [pair appendAttributedString:[[NSAttributedString alloc] initWithString:[line stringByAppendingString:@"\n"]
+            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:secondary ? 16 : 18 weight:NSFontWeightMedium],
+                         NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style}]];
+    }
+    return pair;
+}
+
+// The reader mirrors committed lines only while open. Pause freezes even late
+// translations. Returning to live requests a fresh snapshot from the session.
+@interface TranscriptReader : ReaderWindow
+@property NSMutableArray<NSNumber *> *offsets;
+@property BOOL paused, listening, pendingScroll;
+@property CGFloat lastOrigin;
+@property NSUInteger count;
+@end
+
+@implementation TranscriptReader
+- (instancetype)init {
+    if (!(self = [super initWithTitle:@"Glance · Transcript" autosave:@"GlanceTranscript"])) return nil;
+    [_text setAccessibilityLabel:@"Completed captions"];
     _offsets = NSMutableArray.array;
     // Wheel, trackpad, scrollbar and keyboard navigation all move the clip view.
     _scroll.contentView.postsBoundsChangedNotifications = YES;
@@ -92,18 +135,12 @@
         _status.stringValue = [NSString stringWithFormat:@"%@ · %lu caption%@",_listening ? @"Live" : @"Stopped",
                                (unsigned long)_count,_count == 1 ? @"" : @"s"];
     }
-    NSString *label = _paused ? (_listening ? @"Back to live" : @"Show latest") : @"Pause scrolling";
-    NSColor *accent = [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1];
-    _follow.layer.backgroundColor = (_paused ? accent : [NSColor colorWithWhite:.17 alpha:1]).CGColor;
-    _follow.attributedTitle = [[NSAttributedString alloc] initWithString:label attributes:@{
-        NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName:_paused ? [NSColor colorWithWhite:.1 alpha:1] : accent}];
-    [_follow setAccessibilityLabel:label];
+    [self label:_paused ? (_listening ? @"Back to live" : @"Show latest") : @"Pause scrolling" strong:_paused];
     _follow.hidden = !_paused && !_listening;
 }
 - (void)clear {
     _lastOrigin = 0;
-    _text.string = @"";
+    [super clear];
     [_offsets removeAllObjects];
     _paused = NO;
     [self refresh];
@@ -121,34 +158,11 @@
         [self toggleFollow:nil];
 }
 
-- (BOOL)windowShouldClose:(NSWindow *)sender {
-    [_motion dismiss:sender.contentView completion:^{ [sender close]; }];
-    return NO;
-}
-- (void)windowWillClose:(NSNotification *)note {
-    [_motion reset:_window.contentView];
-    [self clear];
-}
-
 - (void)setRow:(NSUInteger)index speaker:(NSUInteger)speaker original:(NSString *)original translated:(NSString *)hebrew {
     if (_paused || index > _offsets.count) return;
     NSTextStorage *store = _text.textStorage;
-    NSMutableAttributedString *pair = NSMutableAttributedString.new;
-    // Your side of a call has its own color. Files and copies name the turns.
-    BOOL mine = speaker == 2;
-    for (NSString *line in @[original,hebrew]) {
-        if (!line.length) continue;
-        BOOL secondary = pair.length > 0;
-        NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
-        style.alignment = NSTextAlignmentNatural;
-        style.paragraphSpacing = secondary || !hebrew.length ? 15 : 4;
-        style.lineSpacing = 2;
-        NSColor *ink = secondary ? [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1] : NSColor.labelColor;
-        if (mine) ink = [NSColor colorWithSRGBRed:.45 green:.88 blue:.68 alpha:secondary ? .8 : 1];
-        [pair appendAttributedString:[[NSAttributedString alloc] initWithString:[line stringByAppendingString:@"\n"]
-            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:secondary ? 16 : 18 weight:NSFontWeightMedium],
-                         NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style}]];
-    }
+    // Files and copies name the turns instead of coloring them.
+    NSAttributedString *pair = readerPair(original,hebrew,speaker == 2);
     if (index == _offsets.count) [_offsets addObject:@(store.length)];
     NSUInteger start = _offsets[index].unsignedIntegerValue;
     NSUInteger end = index+1 < _offsets.count ? _offsets[index+1].unsignedIntegerValue : store.length;
@@ -183,13 +197,10 @@ void updateReader(BOOL live, NSUInteger count) {
 bool gc_reader_open(void) {
     @autoreleasepool {
         if (!reader) reader = TranscriptReader.new;
-        NSPanel *window = reader.window;
-        BOOL show = !window.visible || reader.motion.closing;
-        BOOL load = show || reader.paused;
+        BOOL load = reader.hidden || reader.paused;
         if (load) [reader clear];
         updateReader(listening,available);
-        [window makeKeyAndOrderFront:nil];
-        if (show) [reader.motion show:window.contentView from:NSMakePoint(NSMidX(window.contentView.bounds),NSHeight(window.contentView.bounds))];
+        [reader present];
         return load;
     }
 }

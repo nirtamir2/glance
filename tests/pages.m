@@ -51,8 +51,14 @@ static void testLanguageSets(void) {
     NSCAssert([surface.languages isEqual:@"ES"],@"Spanish on screen");
     gc_quiet(0,true);
     NSCAssert([surface.languages hasPrefix:@"AUTO"],@"Waiting for anyone");
+    testSignal = .8;
+    [menuWatch fire];
+    NSCAssert((surface.meter != nil) == !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
+              @"The listening strip meters live sound unless motion is reduced");
+    testSignal = 0;
     live = NO;
     gc_hide();
+    NSCAssert(!surface.meter,@"Hiding discards the last session’s levels");
 
     // Both sides unless you chose otherwise, and the choice survives a restart.
     [defaults removeObjectForKey:@"AudioSource"];
@@ -90,6 +96,22 @@ static void testPages(void) {
     updateControls(NO,NO,NO,YES,NO,0,2,NO,0,BothSources,0);
     NSCAssert([controls.translationRow.value isEqual:@"Off"] && [controls.placementRow.value isEqual:@"Notch"] &&
               [controls.languageRow.value isEqual:@"English, Hebrew"],@"Rows show what is set");
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:@"mic2" forKey:MicrophonePreference];
+    [controls refreshInputs];
+    NSCAssert(controls.input.numberOfItems == 4 && [controls.input.selectedItem.representedObject isEqual:@"mic2"],
+              @"Both identically named inputs remain selectable");
+    [controls.input selectItemWithTitle:@"MacBook Pro Microphone"];
+    [controls chooseInput:controls.input];
+    NSCAssert([[defaults stringForKey:MicrophonePreference] isEqual:@"internal"],@"Remember the UID, not the name");
+    snap(controls.view,@"build/menu-input.png");
+    [defaults setObject:@"disconnected" forKey:MicrophonePreference];
+    [controls refreshInputs];
+    NSCAssert(!controls.input.selectedItem.enabled && [controls.input.titleOfSelectedItem isEqual:@"Unavailable"],
+              @"A disconnected microphone stays selected");
+    [controls.input selectItemAtIndex:0];
+    [controls chooseInput:controls.input];
+    NSCAssert(![defaults objectForKey:MicrophonePreference],@"System default clears the selection");
     snap(controls.view,@"build/menu.png");
 
     [controls openLanguages:nil];

@@ -28,6 +28,7 @@ void drawSymbol(NSString *name, NSColor *ink, NSRect box);
 - (NSTextField *)text:(NSString *)label frame:(NSRect)frame size:(CGFloat)size color:(unsigned)c;
 - (MenuAction *)button:(NSString *)text symbol:(NSString *)symbol frame:(NSRect)frame action:(Action)action;
 - (NSBox *)divider:(CGFloat)y;
+- (NSSwitch *)toggle:(NSString *)label in:(MenuPage *)page y:(CGFloat)y action:(SEL)action;
 @end
 
 // A searchable list. Your own languages come first, and no row moves when you
@@ -66,6 +67,17 @@ LanguageList *spokenList(NSRect frame);
 - (void)showWithSource:(AudioSource)source;
 - (void)download:(LanguageDownload *)download error:(NSString *)error;
 - (void)live:(BOOL)live starting:(BOOL)starting captions:(NSUInteger)count;
+@end
+
+// The shortcuts, and the permissions and models they need.
+@interface SettingsPage : MenuPage
+@property(copy) void (^changed)(void), (^finish)(void), (^configure)(void);
+@end
+
+@interface DictationPage : MenuPage
+@property(copy) void (^changed)(void), (^finish)(void);
+@property(copy) void (^fetch)(NSArray *packs);
+- (void)download:(LanguageDownload *)download forDictation:(BOOL)own error:(NSString *)error;
 @end
 
 // Only distribution builds embed the updater and its signed feed configuration.

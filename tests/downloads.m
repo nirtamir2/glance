@@ -75,6 +75,12 @@ static void testDownloads(void) {
     controls.targets.pick(@"he");
     NSCAssert([controls.downloading isEqual:choice.speechPacks] && !speechReady() && choice.enabled,@"Speech first");
     fixturePack(speechPack(@"en"));
+    LanguageList *offline = spokenList(NSMakeRect(0,0,354,320));
+    [offline reload];
+    NSCAssert([offline.rows.firstObject.code isEqual:@"en"] &&
+              [offline.rows[1].code isEqual:@"ru"] && [offline.rows[2].code isEqual:@"uk"] &&
+              [offline.rows[1].detail isEqual:@"Ready"] && offline.rows.count == 94,
+              @"Selected first, then all languages ready from the shared pack");
     ((TestDownload *)controls.download).done(nil);
     NSCAssert([controls.downloading isEqual:@[@"en-he"]] && speechReady() && !gc_translating(),@"Translation is independent");
     NSCAssert([controls.start.title isEqual:@"Start captions"] && !controls.transfer.hidden,@"Listen during the download");
@@ -110,5 +116,64 @@ static void testDownloads(void) {
     NSCAssert(!choice.enabled && speechReady() && !packInstalled(@"en-he"),@"Removing translation preserves speech");
     NSCAssert(NSEqualSizes(popover.contentSize,controls.menuSize),@"Back restores the full menu");
     NSCAssert(!removePack(@"../unknown",nil),@"Only known installed packs can be removed");
+    // A Hebrew caption and an English reply can run at the same time.
+    [choice chooseSources:@[@"en",@"he"]];
+    choice.target = @"he";
+    choice.enabled = YES;
+    fixturePack(speechPack(@"he"));
+    fixturePack(@"en-he");
+    setDictationTarget(nil,@"en");
+    [controls openShortcuts:nil];
+    [(SettingsPage *)popover.contentViewController configureDictation:nil];
+    DictationPage *outgoing = (DictationPage *)popover.contentViewController;
+    NSCAssert([outgoing.target isEqual:@"en"] && !outgoing.transfer.hidden,@"Independent output needs a pack");
+    [outgoing transfer:nil];
+    NSCAssert(controls.downloadingDictation && [controls.downloading containsObject:@"mul-en"],@"Download reverse direction");
+    ((TestDownload *)controls.download).done(@"Offline");
+    NSCAssert([outgoing.transfer.title hasPrefix:@"Retry"] && choice.translationReady,@"Outgoing failure leaves captions ready");
+    [outgoing transfer:nil];
+    fixturePack(@"mul-en");
+    ((TestDownload *)controls.download).done(nil);
+    NSCAssert(outgoing.transfer.hidden && !outgoing.status.hidden && choice.translationReady,@"Both directions ready");
+    outgoing.shortcuts.state = NSControlStateValueOff;
+    [outgoing toggleKeys:outgoing.shortcuts];
+    NSCAssert([controls.shortcutRow.value isEqual:@"⌃⌥T"],@"One switch releases all dictation keys");
+    outgoing.shortcuts.state = NSControlStateValueOn;
+    [outgoing toggleKeys:outgoing.shortcuts];
+
+    NSString *app = @"test.chat";
+    outgoing.appNames = @{app: @"Messages"};
+    [outgoing.apps addItemWithTitle:@"Messages"];
+    outgoing.apps.lastItem.representedObject = app;
+    [outgoing.apps selectItem:outgoing.apps.lastItem];
+    [outgoing changeApp:outgoing.apps];
+    outgoing.languages.pick(@"he");
+    NSCAssert([dictationTarget(app) isEqual:@"he"] && [dictationTarget(@"test.other") isEqual:@"en"],@"App override");
+    snap(outgoing.view,@"build/page-dictation.png");
+    [outgoing clearRule:nil];
+    NSCAssert([dictationTarget(app) isEqual:@"en"] && outgoing.resetRule.hidden,@"Removing a rule restores the default");
+    [outgoing back:nil];
+    [(SettingsPage *)popover.contentViewController back:nil];
+    setReadTranslations(YES);
+    live = YES;
+    readTranslation(@"Sample",@"en");
+    NSCAssert(!readerVoice,@"Never speak over live captions");
+    setReadTranslations(NO);
+    for (NSUInteger layout=0; layout<4; layout++) {
+        render(@"Good morning.",@"בוקר טוב.",NO,layout,YES);
+        handleQuickKey(FirstQuickKey+DictateTranslated,YES,30);
+        NSCAssert(dictating && [utterance.target isEqual:@"en"] && [choice.target isEqual:@"he"],@"Independent live targets");
+        micReady();
+        micUpdate(NO,1,@"שלום");
+        finishTranslation(@"Hello");
+        NSCAssert([translatedPreview.stringValue isEqual:@"Hello"] && [translation.stringValue isEqual:@"בוקר טוב."],
+                  @"Preview never replaces the caption");
+        NSCAssert(!NSIntersectsRect(quickPanel.frame,onScreen(surface.canvas)),@"Separate placement %lu",layout);
+        handleQuickKey(CancelKey,YES,31);
+        handleQuickKey(FirstQuickKey+DictateTranslated,NO,32);
+        NSCAssert(!dictating && live && !history.count,@"Cancelling dictation preserves live captions");
+    }
+    live = NO;
+    gc_hide();
     [NSFileManager.defaultManager removeItemAtPath:root error:nil];
 }

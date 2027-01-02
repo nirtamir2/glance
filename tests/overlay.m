@@ -15,9 +15,21 @@
 #import "Controls.m"
 #import "Vocabulary.m"
 #import "LanguagePages.m"
+#import "SettingsPage.m"
+#import "DictationText.m"
+#import "QuickActions.m"
+#import "History.m"
 #import "Welcome.m"
 #import "Saving.h"
 void gc_stop(void) {}
+static float testSignal;
+static BOOL testSilence;
+float captionLevel(void) { return testSignal; }
+float dictationLevel(void) { return testSignal; }
+BOOL dictationSilent(void) { return testSilence; }
+NSDictionary *microphoneNames(void) {
+    return @{@"mic1":@"Studio Mic",@"mic2":@"Studio Mic",@"internal":@"MacBook Pro Microphone"};
+}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
 static CGFloat opacityAt(NSTextField *field, NSString *word) {
     NSRange range = [field.stringValue rangeOfString:word];
@@ -102,6 +114,7 @@ static void settleMotion(void) {
 #import "notch-motion.m"
 #import "replies.m"
 #import "placement.m"
+#import "quick-actions.m"
 
 static void testWordIntervals(void) {
     NSCAssert([captionPhrases(@"明天去北京。下午三点见！") isEqual:@"明天去北京。\n下午三点见！"],@"Preserve Chinese spacing");
@@ -475,7 +488,7 @@ int main() {
             [events removeAllObjects];
         }
         updateControls(NO,YES,NO,YES,NO,0,2,YES,0,BothSources,0);
-        NSCAssert(!controls.sources.enabled && controls.sources.selectedSegment == BothSources,@"Lock both inputs during startup");
+        NSCAssert(!controls.input.enabled && !controls.sources.enabled && controls.sources.selectedSegment == BothSources,@"Lock both inputs during startup");
         updateControls(NO,YES,YES,YES,NO,0,2,YES,0,BothSources,0);
         NSCAssert(!controls.sources.enabled,@"Keep the input locked while cancelling");
         NSCAssert(!controls.clear.enabled && !controls.history.enabled, @"Unavailable actions");
@@ -579,6 +592,7 @@ int main() {
         gc_hide();
         NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
         testReader();
+        testQuickActions();
         testLanguageSets();
         testPages();
         testWelcome();

@@ -7,6 +7,7 @@
 #import "tinyasr.h"
 #import "tinylid.h"
 
+extern bool gl_cached(const char *dir);
 extern bool gl_prepare(const char *dir);
 extern const char *gl_translate(const char *dir, const char *text, const char *prefix, bool final);
 
@@ -16,13 +17,14 @@ NSString *resource(NSString *relative) {
 
 // Called only on the translation queue or by the standalone smoke test.
 static BOOL prepareRoute(NSArray<NSString *> *route) {
-    static NSArray *verified;
     if (!route.count) return NO;
-    if ([verified isEqual:route]) return YES;
+    // Captions and outgoing dictation can alternate in opposite directions.
+    // Verify every load, without re-hashing a resident model for every draft.
     for (NSString *pack in route) {
-        if (!verifyPack(pack) || !gl_prepare(packFolder(pack).fileSystemRepresentation)) return NO;
+        NSString *folder = packFolder(pack);
+        if (gl_cached(folder.fileSystemRepresentation)) continue;
+        if (!verifyPack(pack) || !gl_prepare(folder.fileSystemRepresentation)) return NO;
     }
-    verified = route;
     return YES;
 }
 
@@ -72,10 +74,10 @@ void gc_prepare_translation(void) {
     dispatch_async(translationQueue(), ^{ @autoreleasepool { prepareRoute(packs); } });
 }
 
-// Translate the completed reply without altering the caption queue's latest draft token.
-void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
+// Translate a reply or quick action without altering the caption queue's latest draft token.
+void translateSpeech(NSString *text, NSString *source, NSString *target, BOOL final, void (^done)(NSString *)) {
     dispatch_async(translationQueue(), ^{
-        NSString *translation = translateText(text,source,target,true);
+        NSString *translation = translateText(text,source,target,final);
         dispatch_async(dispatch_get_main_queue(), ^{ done(translation); });
     });
 }
@@ -111,6 +113,14 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 @end
 @implementation SpeechModel
 + (instancetype)load:(NSString *)pack {
+    // Live captions and dictation keep independent streams but can share
+    // read-only weights. The last session releases them, including on cancel.
+    static NSMapTable<NSString *, SpeechModel *> *resident;
+    @synchronized(self) {
+        if (!resident) resident = NSMapTable.strongToWeakObjectsMapTable;
+        SpeechModel *existing = [resident objectForKey:pack];
+        if (existing) return existing;
+    }
     if (!verifyPack(pack)) return nil;
     char error[512] = {};
     NSString *path = [packFolder(pack) stringByAppendingPathComponent:@"speech.tzf"];
@@ -119,6 +129,12 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
                                       resource(@"silero_vad.onnx").fileSystemRepresentation,error,sizeof(error));
     if (!model->models) return nil;
     tinyasr_set_threads(model->models,3);
+    @synchronized(self) {
+        // A second session may have started while this pack was loading.
+        SpeechModel *existing = [resident objectForKey:pack];
+        if (existing) return existing;
+        [resident setObject:model forKey:pack];
+    }
     return model;
 }
 // Load every pack at once, so more languages don't mean a longer wait.

@@ -115,6 +115,185 @@ static void testStartup(void) {
     NSCAssert(!invalid.permissionReply && !invalid.openedSystem && !invalid.openedMic,@"Invalid input cannot start capture");
 }
 
+@interface TestDictation : Dictation
+@property NSUInteger connections;
+@end
+@implementation TestDictation
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+- (NSString *)connectMicrophone {
+    self.connections++;
+    mic = [[AudioFeed alloc] initWithRate:16000];
+    return nil;
+}
+- (void)simulateSilence { connectedAt -= 3; }
+- (void)inject:(float)value {
+    float samples[512];
+    for (int i=0; i < 512; i++) samples[i] = value;
+    AudioBufferList list = {.mNumberBuffers=1,.mBuffers[0]={1,sizeof(samples),samples}};
+    receive(&mic->ring,&list);
+    dispatch_sync(worker,^{ [self drain:NO]; });
+}
+- (BOOL)listening { return running; }
+@end
+
+static void testDictation(void) {
+    __block BOOL ready = NO;
+    __block NSString *heard = nil;
+    TestDictation *sound = TestDictation.new;
+    NSMutableArray *updates = NSMutableArray.array;
+    sound.ready = ^{ ready = YES; };
+    sound.update = ^(BOOL final, NSUInteger language, NSString *text) {
+        [updates addObject:@[@(final),@(language),text]];
+    };
+    sound.done = ^(NSString *error) { heard = error ?: @"done"; };
+    [sound begin:0 source:Microphone];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (!ready && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(ready,@"Dictation starts");
+    [sound tell:Partial arg:0 text:@"Draft"];
+    [sound tell:Final arg:0 text:@"First."];
+    [sound tell:Final arg:1 text:@"Second."];
+    [sound end:nil];
+    while (!heard && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert([heard isEqual:@"done"] && sound.connections == 1 && !event && !sound.update,@"Dictation stays separate from captions");
+    NSCAssert([updates isEqual:(@[@[@NO,@0,@"Draft"],@[@YES,@0,@"First."],@[@YES,@1,@"Second."]])],
+              @"Preserve draft, final and language for every turn");
+}
+
+static void runUntil(BOOL (^finished)(void)) {
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (!finished() && limit.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    NSCAssert(finished(),@"Mic did not settle");
+}
+
+static TestDictation *testMicrophone(void (^done)(NSString *)) {
+    __block BOOL ready = NO;
+    TestDictation *sound = TestDictation.new;
+    dictation = sound;
+    sound.ready = ^{ ready = YES; };
+    sound.update = ^(BOOL final, NSUInteger language, NSString *text) {};
+    sound.done = done;
+    [sound begin:0 source:Microphone];
+    runUntil(^BOOL{ return ready; });
+    return sound;
+}
+
+static void testSharedMic(void) {
+    // Drive the same input callback used by the native tap in both start orders.
+    for (int first = 0; first <= 1; first++) {
+        MicrophoneRoutes *routes = MicrophoneRoutes.new;
+        AudioFeed *caption = [[AudioFeed alloc] initWithRate:16000];
+        AudioFeed *reply = [[AudioFeed alloc] initWithRate:16000];
+        dispatch_source_t wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,dispatch_get_main_queue());
+        dispatch_resume(wake);
+        float sample = .25;
+        AudioBufferList list = {.mNumberBuffers=1,.mBuffers[0]={1,sizeof(sample),&sample}};
+        if (first) [routes setFeed:reply wake:wake dictation:YES];
+        [routes setFeed:caption wake:wake dictation:NO];
+        if (!first) {
+            atomic_store(&reservingMic,true);
+            routeMicrophone(routes,&list);
+            [routes setFeed:reply wake:wake dictation:YES];
+            atomic_store(&reservingMic,false);
+        }
+        routeMicrophone(routes,&list);
+        NSCAssert(atomic_load(&reply->ring.write) == 1 && reply->ring.samples[0] == sample,@"Reply hears the mic");
+        NSCAssert(atomic_load(&caption->ring.write) == 2-first && !caption->ring.samples[0] && !caption->ring.samples[1],
+                  @"Real-time caption stream gets silence during startup and dictation");
+        NSCAssert([routes setFeed:nil wake:nil dictation:!first],@"Keep shared hardware open");
+        routeMicrophone(routes,&list);
+        NSCAssert(first ? reply->ring.samples[1] == sample : caption->ring.samples[2] == sample,
+                  @"Survivor keeps receiving input");
+        NSCAssert(![routes setFeed:nil wake:nil dictation:first],@"Last user closes the tap");
+        dispatch_source_cancel(wake);
+    }
+}
+
+// Use the real attach/detach paths with a synthetic hardware tap.
+@interface CallInput : Sound
+@end
+@implementation CallInput
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+@end
+@interface ReplyInput : Dictation
+@end
+@implementation ReplyInput
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+@end
+
+static void testOverlappingSessions(void) {
+    for (int first = 0; first <= 1; first++) {
+        __block BOOL ready = NO, done = NO;
+        sharedInput = MicrophoneInput.new;
+        sharedInput->deviceUID = [NSUserDefaults.standardUserDefaults stringForKey:MicrophonePreference];
+        sharedInput->rate = 16000;
+        MicrophoneRoutes *outputs = sharedInput->routes = MicrophoneRoutes.new;
+        active = CallInput.new;
+        dictation = ReplyInput.new;
+        dictation.ready = ^{ ready = YES; };
+        dictation.done = ^(NSString *error) { NSCAssert(!error,@"Clean shutdown"); done = YES; };
+        dictation.update = ^(BOOL final, NSUInteger language, NSString *text) {};
+        if (first) {
+            [dictation begin:0 source:Microphone];
+            runUntil(^BOOL{ return ready; });
+        }
+        [active begin:0 source:Microphone];
+        expectEvent(AudioReady);
+        if (!first) {
+            [dictation begin:0 source:Microphone];
+            runUntil(^BOOL{ return ready; });
+        }
+        NSCAssert(outputs->captions && outputs->typing && outputs == sharedInput->routes,@"One tap for both sessions");
+        if (first) {
+            gc_stop();
+            expectEvent(Stopped);
+            NSCAssert(!outputs->captions && outputs->typing && sharedInput && !done,@"Keep dictation alive");
+        }
+        stopDictation(NO);
+        runUntil(^BOOL{ return done; });
+        if (!first) {
+            NSCAssert(outputs->captions && !outputs->typing && sharedInput && active,@"Keep captions alive");
+            gc_stop();
+            expectEvent(Stopped);
+        }
+        NSCAssert(!active && !dictation && !sharedInput && !atomic_load(&reservingMic),@"Last consumer releases hardware");
+    }
+}
+
+static void testInputFeedback(void) {
+    NSCAssert(selectMicrophone(nil,nil) && !selectMicrophone(nil,@"nonexistent.test.input"),
+              @"A missing device never falls through to a different microphone");
+    __block NSUInteger completions = 0;
+    TestDictation *sound = testMicrophone(^(NSString *error) {
+        NSCAssert(!error,@"Speech during the tail counts"); completions++;
+    });
+    NSCAssert(!dictationSilent(),@"Allow startup time");
+    [sound simulateSilence];
+    NSCAssert(dictationSilent(),@"Detect a mic with no callbacks");
+    [sound inject:0];
+    NSCAssert(dictationSilent() && dictationLevel() == 0,@"Silent PCM");
+    stopDictation(YES);
+    NSCAssert(sound.listening,@"Keep the end of the last syllable");
+    [sound inject:.05];
+    NSCAssert(!dictationSilent() && dictationLevel() > .3 && !captionLevel(),@"Live input, separate meters");
+    runUntil(^BOOL{ return completions == 1; });
+    NSCAssert(!dictation && !dictationLevel(),@"Input ends with the session");
+    sound = testMicrophone(^(NSString *error) { completions++; });
+    stopDictation(YES);
+    stopDictation(NO);
+    NSCAssert(!sound.listening && !dictation,@"Escape cancels immediately, even after release");
+    TestDictation *next = testMicrophone(^(NSString *error) {
+        NSCAssert([error hasPrefix:@"No mic signal"],@"Give a specific silent-input error");
+        completions++;
+    });
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.21]];
+    NSCAssert(dictation == next && next.listening && completions == 2,@"Stale release leaves next session alone");
+    [next simulateSilence];
+    stopDictation(YES);
+    runUntil(^BOOL{ return completions == 3; });
+}
+
 @interface Recognizer ()
 @property NSMutableData *received;
 @end
@@ -273,6 +452,10 @@ static void testEcho(void) {
 int main(void) {
     @autoreleasepool {
         testStartup();
+        testDictation();
+        testInputFeedback();
+        testSharedMic();
+        testOverlappingSessions();
         testRouting();
         testEcho();
         puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz clocks, echo and stop.");
