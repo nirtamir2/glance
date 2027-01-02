@@ -3,7 +3,7 @@
 // Translate the selection or dictate at the caret of the app in front. Nothing
 // is loaded, asked for or timed until one of the shortcuts is pressed.
 // Main thread only.
-typedef NS_ENUM(NSUInteger, QuickAction) { TranslateSelection, DictateAtCaret, DictateTranslated, QuickActionCount };
+typedef NS_ENUM(NSUInteger, QuickAction) { TranslateSelection, DictateAtCaret, DictateTranslated, PasteLastDictation, QuickActionCount };
 
 NSString *quickActionName(QuickAction action);
 // Registered at launch and rebindable. The keys are nil when cleared.
@@ -17,7 +17,15 @@ BOOL quickKeysChanged(void);
 void listenForQuickKeys(BOOL on);
 void handleQuickKey(uint32_t identifier, BOOL down, NSTimeInterval time);
 
-BOOL dictationTranslationReady(void);
+BOOL dictationEnabled(void);
+void setDictationEnabled(BOOL enabled);
+NSString *dictationTarget(NSString *bundleID);
+NSDictionary<NSString *,NSString *> *dictationRules(void);
+void setDictationTarget(NSString *bundleID, NSString *target);
+BOOL translationAvailable(NSString *target);
+BOOL readTranslations(void);
+void setReadTranslations(BOOL enabled);
+void stopReadingTranslation(void);
 BOOL accessibilityAllowed(BOOL ask);
 
 // Implemented by the overlay. A busy status stays until the next one.
@@ -33,5 +41,7 @@ void stopDictation(BOOL keep);
 
 // Source lines and translations from this session, in memory only.
 void addToHistory(NSString *source, NSString *translation, BOOL caption);
+void rememberDictation(NSString *source, NSString *translation);
+NSString *lastDictation(void);
 void forgetCaptions(void);
 void showHistory(void);

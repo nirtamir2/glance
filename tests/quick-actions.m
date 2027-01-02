@@ -1,5 +1,5 @@
 // Included by overlay.m. Nothing here copies, pastes or opens the microphone.
-static BOOL dictating;
+static BOOL dictating, testModifiersHeld;
 static void (^micReady)(void);
 static DictationUpdate micUpdate;
 static void (^micDone)(NSString *);
@@ -12,7 +12,7 @@ void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate up
     micDone = done;
 }
 void stopDictation(BOOL keep) { dictating = NO; }
-static BOOL modifiersReleased(void) { return YES; }
+static BOOL modifiersReleased(void) { return !testModifiersHeld; }
 static pid_t testFrontApp = 100;
 static NSUInteger testField = 1, testCaret;
 static BOOL testSecure;
@@ -41,7 +41,12 @@ static NSEvent *typedKey(unsigned short code, NSString *character, NSEventModifi
 
 static void testQuickKeys(void) {
     const NSEventModifierFlags both = NSEventModifierFlagControl|NSEventModifierFlagOption;
+    setReadTranslations(NO);
+    setDictationEnabled(YES);
+    listenForQuickKeys(NO);
     resetQuickKeys();
+    NSCAssert([quickKeys(PasteLastDictation) isEqual:@"⌃⌥V"],@"Repeat shortcut");
+    NSCAssert(setQuickKeys(DictateTranslated,typedKey(kVK_ANSI_V,@"v",both)),@"Reserve repeat shortcut");
     NSCAssert([quickKeys(TranslateSelection) isEqual:@"⌃⌥T"] && [quickKeys(DictateAtCaret) isEqual:@"⌃⌥D"],@"Defaults");
     NSCAssert([quickKeys(DictateTranslated) isEqual:@"⌃⌥⇧D"],@"Separate translated dictation");
     NSCAssert(setQuickKeys(DictateAtCaret,typedKey(kVK_ANSI_D,@"d",both|NSEventModifierFlagShift)),@"Reserve translated shortcut");
@@ -215,7 +220,33 @@ static void testDictationKeys(void) {
     beginDictation(DictateAtCaret,18,nil);
     NSCAssert(!dictating && stage == QuickIdle && [quickStatus.stringValue containsString:@"password"],
               @"A secure field never opens the microphone");
+    uint32_t repeat = FirstQuickKey+PasteLastDictation;
+    handleQuickKey(repeat,YES,21);
+    handleQuickKey(repeat,NO,21.1);
+    NSCAssert(inserts == 2 && [quickStatus.stringValue containsString:@"password"],@"Repeat respects secure fields");
     testSecure = NO;
+    rememberDictation(@"שלום",@"Hello");
+    addToHistory(@"Caption",@"כתובית",YES);
+    addToHistory(@"Selection",@"בחירה",NO);
+    NSUInteger count = history.count;
+    testModifiersHeld = YES;
+    handleQuickKey(repeat,YES,21.3);
+    handleQuickKey(repeat,NO,21.4);
+    NSCAssert(stage == QuickRepeating && inserts == 2,@"Wait for shortcut modifiers before pasting");
+    handleQuickKey(CancelKey,YES,21.5);
+    testModifiersHeld = NO;
+    handleQuickKey(repeat,YES,22);
+    handleQuickKey(repeat,YES,22.2);
+    handleQuickKey(repeat,NO,22.3);
+    NSCAssert(inserts == 3 && [inserted isEqual:@"Hello"] && history.count == count,@"Repeat just the last successful output once");
+    settleMotion();
+    [historyReader toggleFollow:nil];
+    handleQuickKey(repeat,YES,23);
+    handleQuickKey(repeat,NO,23.1);
+    NSCAssert(!lastDictation() && inserts == 3,@"Clear also forgets repeated text");
+    rememberDictation(@"Old",nil);
+    for (NSUInteger i=0; i<HistoryLimit; i++) addToHistory(@"New",@"",NO);
+    NSCAssert(!lastDictation(),@"Expired dictations are gone");
     [history removeAllObjects];
     [quickClipboard() releaseGlobally];
 }
@@ -243,9 +274,12 @@ static void testQuickActions(void) {
     [page restore:nil];
     [page back:nil];
     NSCAssert(popover.contentViewController == controls && [controls.shortcutRow.value isEqual:@"⌃⌥T  ⌃⌥D  ⌃⌥⇧D"],@"Back to the menu");
-    live = YES;
-    startDictating(DictateAtCaret,0);
-    NSCAssert(!dictating && stage == QuickIdle && !cancelKey,@"Captions keep the microphone");
-    live = NO;
+    NSCAssert([page.keys[PasteLastDictation].title isEqual:@"⌃⌥V"],@"Repeat can be rebound");
+    setDictationEnabled(NO);
+    handleQuickKey(FirstQuickKey+DictateAtCaret,YES,0);
+    NSCAssert(!quickKeys(DictateAtCaret) && !quickKeys(DictateTranslated) && !quickKeys(PasteLastDictation) &&
+              quickKeys(TranslateSelection) && !dictating && !quickKeyRefs[PasteLastDictation],@"Leave selection available");
+    setDictationEnabled(YES);
+    NSCAssert([quickKeys(DictateTranslated) isEqual:@"⌃⌥⇧D"],@"Restores bindings");
     testDictationKeys();
 }

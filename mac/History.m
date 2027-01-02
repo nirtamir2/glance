@@ -16,6 +16,8 @@ enum { HistoryLimit = 200 };
 
 static NSMutableArray<HistoryEntry *> *history;
 static HistoryReader *historyReader;
+// Clearing History or evicting this entry also forgets the paste shortcut.
+static __weak HistoryEntry *recentDictation;
 
 @implementation HistoryReader
 - (instancetype)init {
@@ -35,6 +37,7 @@ static HistoryReader *historyReader;
     [_text scrollPoint:NSMakePoint(0,NSHeight(_text.bounds))];
 }
 - (void)toggleFollow:(id)sender {
+    recentDictation = nil;
     [history removeAllObjects];
     [self reload];
 }
@@ -55,8 +58,21 @@ void addToHistory(NSString *source, NSString *translation, BOOL caption) {
     entry.translation = translation;
     entry.caption = caption;
     [history addObject:entry];
-    if (history.count > HistoryLimit) [history removeObjectAtIndex:0];
+    if (history.count > HistoryLimit) {
+        if (recentDictation == history.firstObject) recentDictation = nil;
+        [history removeObjectAtIndex:0];
+    }
     refreshHistory();
+}
+
+void rememberDictation(NSString *source, NSString *translation) {
+    addToHistory(source,translation ?: @"",NO);
+    recentDictation = history.lastObject;
+}
+
+NSString *lastDictation(void) {
+    HistoryEntry *entry = recentDictation;
+    return entry.translation.length ? entry.translation : entry.source;
 }
 
 void forgetCaptions(void) {

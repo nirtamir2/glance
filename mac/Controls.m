@@ -223,6 +223,9 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 // The languages and the input are locked while a session runs.
 @property BOOL editable;
 @property LanguageDownload *download;
+@property BOOL downloadingDictation;
+@property(weak) DictationPage *dictationPage;
+@property NSString *dictationError;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *idleNote, *idleShortcut;
 @property NSArray *downloading, *listedSources;
@@ -278,6 +281,18 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     [back setAccessibilityLabel:@"Back"];
     [self text:title frame:NSMakeRect(45,height-39,290,20) size:15 color:0xf7f7fa];
 }
+- (NSSwitch *)toggle:(NSString *)label in:(MenuPage *)page y:(CGFloat)y action:(SEL)action {
+    NSTextField *title = [page text:label frame:NSMakeRect(17,y+3,250,18) size:13 color:0xf3f3f6];
+    [title setAccessibilityElement:NO];
+    NSSwitch *control = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,y,40,25)];
+    control.controlSize = NSControlSizeSmall;
+    control.target = self;
+    control.action = action;
+    [control setAccessibilityLabel:label];
+    [page.view addSubview:control];
+    return control;
+}
+
 @end
 
 @implementation Controls
@@ -290,18 +305,6 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     row.bordered = NO;
     [self.view addSubview:row];
     return row;
-}
-
-- (NSSwitch *)toggle:(NSString *)label in:(MenuPage *)page y:(CGFloat)y action:(SEL)action {
-    NSTextField *title = [page text:label frame:NSMakeRect(17,y+3,250,18) size:13 color:0xf3f3f6];
-    [title setAccessibilityElement:NO];
-    NSSwitch *control = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,y,40,25)];
-    control.controlSize = NSControlSizeSmall;
-    control.target = self;
-    control.action = action;
-    [control setAccessibilityLabel:label];
-    [page.view addSubview:control];
-    return control;
 }
 
 - (NSTextField *)note:(NSRect)frame in:(MenuPage *)page {
@@ -585,6 +588,7 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
         (ready ? @"Translation failed · Captions ready" : @"Download failed · Hover for details") :
         !ready ? @"Download once to use offline" : missing ? @"Translation needs a download" : _idleNote;
     _start.needsDisplay = YES;
+    [_dictationPage download:_download forDictation:_downloadingDictation error:_dictationError];
     [_welcome download:_download error:_downloadError];
 }
 
@@ -592,12 +596,32 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     [_download cancel];
     _download = nil;
     _downloading = nil;
+    _downloadingDictation = NO;
     _downloadError = nil;
     [_progressTimer invalidate];
     _progressTimer = nil;
 }
 
 - (LanguageDownload *)newDownload { return LanguageDownload.new; }
+
+- (void)downloadPacks:(NSArray *)packs forDictation:(BOOL)dictation speechFirst:(BOOL)speech {
+    _downloading = packs;
+    _downloadingDictation = dictation;
+    _download = [self newDownload];
+    [_download start:packs completion:^(NSString *error) {
+        [self cancelDownload];
+        if (dictation) self.dictationError = error;
+        else self.downloadError = error;
+        if (speech && !error) [self fetchSelection];
+        else {
+            [self refreshDownload];
+            if (!error && (!dictation || LanguageChoice.current.translationReady)) post(Translate,0,nil);
+        }
+    }];
+    _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
+        [self refreshDownload];
+    }];
+}
 
 - (void)fetchSelection {
     LanguageChoice *choice = LanguageChoice.current;
@@ -606,22 +630,8 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
     // Changing a target during the speech download must not restart speech.
     if (_download && [_downloading isEqual:packs]) return;
     [self cancelDownload];
-    if (speech || (choice.enabled && !choice.translationReady)) {
-        _downloading = packs;
-        _download = [self newDownload];
-        [_download start:packs completion:^(NSString *error) {
-            [self cancelDownload];
-            self.downloadError = error;
-            if (speech && !error) [self fetchSelection];
-            else {
-                [self refreshDownload];
-                if (!error) post(Translate,0,nil);
-            }
-        }];
-        _progressTimer = [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
-            [self refreshDownload];
-        }];
-    }
+    if (speech || (choice.enabled && !choice.translationReady))
+        [self downloadPacks:packs forDictation:NO speechFirst:speech];
     [self refreshDownload];
 }
 
@@ -682,15 +692,34 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 
 - (void)refreshShortcuts {
     NSMutableArray *keys = NSMutableArray.array;
-    for (QuickAction action=TranslateSelection; action<QuickActionCount; action++) if (quickKeys(action)) [keys addObject:quickKeys(action)];
+    for (QuickAction action=TranslateSelection; action<PasteLastDictation; action++) if (quickKeys(action)) [keys addObject:quickKeys(action)];
     _shortcutRow.value = [keys componentsJoinedByString:@"  "];
 }
 - (void)openShortcuts:(id)sender {
     SettingsPage *page = SettingsPage.new;
     page.staysOpen = YES;
     page.changed = ^{ [self refreshShortcuts]; };
+    page.configure = ^{ [self openDictation]; };
     page.finish = ^{ [self showPage:self]; };
     [self showPage:page];
+}
+
+- (void)openDictation {
+    DictationPage *page = DictationPage.new;
+    _dictationPage = page;
+    page.staysOpen = YES;
+    page.finish = ^{ [self openShortcuts:nil]; };
+    page.changed = ^{ self.dictationError = nil; [self refreshShortcuts]; [self refreshDownload]; };
+    page.fetch = ^(NSArray *packs) {
+        if (self.downloadingDictation) [self cancelDownload];
+        else if (!self.download) {
+            self.dictationError = nil;
+            [self downloadPacks:packs forDictation:YES speechFirst:NO];
+        }
+        [self refreshDownload];
+    };
+    [self showPage:page];
+    [self refreshDownload];
 }
 
 - (void)openLanguages:(id)sender {

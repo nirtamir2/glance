@@ -33,19 +33,28 @@ struct Engine {
     }
 };
 
-Engine &cachedEngine(const char *dir) {
-    // Two pivot legs plus the alternate input in Auto mode. All calls
-    // are serialized on the translation queue.
-    static std::list<std::pair<std::string, std::unique_ptr<Engine>>> engines;
+// All calls are serialized on the translation queue. Touching a loaded
+// engine keeps both legs of the current route at the front of the cache.
+std::list<std::pair<std::string, std::unique_ptr<Engine>>> engines;
+
+bool touchEngine(const char *dir) {
     auto it = std::find_if(engines.begin(), engines.end(), [dir](const auto &p) { return p.first == dir; });
-    if (it == engines.end()) {
+    if (it == engines.end()) return false;
+    engines.splice(engines.begin(), engines, it);
+    return true;
+}
+
+Engine &cachedEngine(const char *dir) {
+    if (!touchEngine(dir)) {
         if (engines.size() == 3) engines.pop_back();
         engines.emplace_front(dir, std::make_unique<Engine>(dir));
-    } else {
-        engines.splice(engines.begin(), engines, it);
     }
     return *engines.front().second;
 }
+}
+
+extern "C" bool gl_cached(const char *dir) noexcept {
+    return touchEngine(dir);
 }
 
 extern "C" bool gl_prepare(const char *dir) noexcept {

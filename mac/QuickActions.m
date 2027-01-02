@@ -13,32 +13,68 @@ static BOOL quickHeld[QuickActionCount];
 static void cancelQuickAction(void);
 
 static NSString *quickDefault(QuickAction action) {
-    return @[@"TranslateSelectionKeys",@"DictateKeys",@"DictateTranslatedKeys"][action];
+    return @[@"TranslateSelectionKeys",@"DictateKeys",@"DictateTranslatedKeys",@"PasteLastDictationKeys"][action];
 }
 
 NSString *quickActionName(QuickAction action) {
-    return @[@"Translate selection",@"Dictate at the caret",@"Dictate and translate"][action];
+    return @[@"Translate selection",@"Dictate at the caret",@"Dictate and translate",@"Paste last dictation"][action];
 }
 
 // An empty dictionary means cleared. Nothing saved means the default.
 static NSDictionary *quickCombo(QuickAction action) {
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:quickDefault(action)];
     if (saved) return [saved[@"label"] isKindOfClass:NSString.class] ? saved : nil;
-    if (action == DictateTranslated) {
-        // A shortcut saved before this action existed takes precedence.
-        for (QuickAction i = 0; i < DictateTranslated; i++) {
-            NSDictionary *other = quickCombo(i);
-            if ([other[@"code"] unsignedIntValue] == kVK_ANSI_D &&
-                [other[@"modifiers"] unsignedIntValue] == (controlKey|optionKey|shiftKey)) return nil;
-        }
-        return @{@"code":@(kVK_ANSI_D), @"modifiers":@(controlKey|optionKey|shiftKey), @"label":@"⌃⌥⇧D"};
+    const UInt32 codes[] = { kVK_ANSI_T, kVK_ANSI_D, kVK_ANSI_D, kVK_ANSI_V };
+    UInt32 modifiers = controlKey | optionKey;
+    if (action == DictateTranslated) modifiers |= shiftKey;
+    // A shortcut saved before this action existed takes precedence.
+    for (QuickAction i = 0; i < action; i++) {
+        NSDictionary *other = quickCombo(i);
+        if ([other[@"code"] unsignedIntValue] == codes[action] &&
+            [other[@"modifiers"] unsignedIntValue] == modifiers) return nil;
     }
-    BOOL translate = action == TranslateSelection;
-    return @{@"code":@(translate ? kVK_ANSI_T : kVK_ANSI_D), @"modifiers":@(controlKey|optionKey),
-             @"label":translate ? @"⌃⌥T" : @"⌃⌥D"};
+    return @{@"code":@(codes[action]), @"modifiers":@(modifiers),
+             @"label":@[@"⌃⌥T",@"⌃⌥D",@"⌃⌥⇧D",@"⌃⌥V"][action]};
 }
 
-NSString *quickKeys(QuickAction action) { return quickCombo(action)[@"label"]; }
+BOOL dictationEnabled(void) {
+    return ![NSUserDefaults.standardUserDefaults boolForKey:@"DisableDictation"];
+}
+
+void setDictationEnabled(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:@"DisableDictation"];
+    if (!enabled) cancelQuickAction();
+    listenForQuickKeys(YES);
+}
+
+static BOOL enabledAction(QuickAction action) {
+    return action == TranslateSelection || dictationEnabled();
+}
+
+NSString *quickKeys(QuickAction action) {
+    return enabledAction(action) ? quickCombo(action)[@"label"] : nil;
+}
+
+NSDictionary *dictationRules(void) {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:@"DictationOutputs"] ?: @{};
+}
+
+void setDictationTarget(NSString *bundleID, NSString *target) {
+    NSMutableDictionary *rules = dictationRules().mutableCopy;
+    rules[bundleID ?: @""] = target;
+    [NSUserDefaults.standardUserDefaults setObject:rules forKey:@"DictationOutputs"];
+}
+
+NSString *dictationTarget(NSString *bundleID) {
+    NSDictionary *rules = dictationRules();
+    NSString *target = rules[bundleID ?: @""] ?: rules[@""];
+    if (target && targetNames()[target]) return target;
+    if (bundleID.length) return dictationTarget(nil);
+    // Migrate the old shared choice once. Caption changes then stay independent.
+    target = LanguageChoice.current.target;
+    if (target) setDictationTarget(nil,target);
+    return target;
+}
 
 static OSStatus registerKey(UInt32 code, UInt32 modifiers, UInt32 identifier, EventHotKeyRef *key) {
     OSStatus result = RegisterEventHotKey(code,modifiers,(EventHotKeyID){'Glnc',identifier},
@@ -54,11 +90,14 @@ static void dropKey(EventHotKeyRef *key) {
 
 void listenForQuickKeys(BOOL on) {
     // Unregistering a held key loses its release event.
-    if (!on) cancelQuickAction();
+    if (!on) {
+        stopReadingTranslation();
+        cancelQuickAction();
+    }
     for (UInt32 i = 0; i < QuickActionCount; i++) {
         dropKey(&quickKeyRefs[i]);
         quickHeld[i] = NO;
-        NSDictionary *combo = on ? quickCombo((QuickAction)i) : nil;
+        NSDictionary *combo = on && enabledAction(i) ? quickCombo((QuickAction)i) : nil;
         if (combo) registerKey([combo[@"code"] unsignedIntValue],[combo[@"modifiers"] unsignedIntValue],
                                FirstQuickKey+i,&quickKeyRefs[i]);
     }
@@ -134,7 +173,7 @@ BOOL accessibilityAllowed(BOOL ask) {
 }
 
 // One action at a time. Each start or cancel makes earlier callbacks stale.
-typedef NS_ENUM(NSUInteger, QuickStage) { QuickIdle, QuickCopying, QuickTranslating, QuickStarting, QuickListening, QuickTranscribing, QuickPasting };
+typedef NS_ENUM(NSUInteger, QuickStage) { QuickIdle, QuickCopying, QuickTranslating, QuickRepeating, QuickStarting, QuickListening, QuickTranscribing, QuickPasting };
 static QuickStage stage;
 static NSUInteger attempt;
 static DictationText *utterance;
@@ -243,7 +282,60 @@ static void restoreClipboard(NSArray<NSPasteboardItem *> *items) {
     if (items.count) [quickClipboard() writeObjects:items];
 }
 
-static void paste(NSString *text, NSArray *destination, NSString *status) {
+// Read only completed, inserted translations, and only by explicit opt-in.
+// Never play Glance's own voice into an active caption session.
+@interface TranslationReader : NSObject <AVSpeechSynthesizerDelegate>
+@property AVSpeechSynthesizer *voice;
+@property AVSpeechUtterance *line;
+@end
+static TranslationReader *readerVoice;
+
+BOOL readTranslations(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"ReadTranslations"];
+}
+
+void stopReadingTranslation(void) {
+    if (!readerVoice.line) return;
+    readerVoice.line = nil;
+    [readerVoice.voice stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    if (stage == QuickIdle) dropKey(&cancelKey);
+}
+
+void setReadTranslations(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"ReadTranslations"];
+    if (!enabled) stopReadingTranslation();
+}
+
+@implementation TranslationReader
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)line {
+    if (line == self.line) stopReadingTranslation();
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didCancelSpeechUtterance:(AVSpeechUtterance *)line {
+    if (line == self.line) stopReadingTranslation();
+}
+@end
+
+static void readTranslation(NSString *text, NSString *target) {
+    if (!target.length || !readTranslations() || captionsActive()) return;
+    NSString *base = [target componentsSeparatedByString:@"-"].firstObject;
+    for (AVSpeechSynthesisVoice *voice in AVSpeechSynthesisVoice.speechVoices) {
+        if (![[voice.language componentsSeparatedByString:@"-"].firstObject isEqual:base]) continue;
+        if (!readerVoice) {
+            readerVoice = TranslationReader.new;
+            readerVoice.voice = AVSpeechSynthesizer.new;
+            readerVoice.voice.delegate = readerVoice;
+        }
+        AVSpeechUtterance *line = [AVSpeechUtterance speechUtteranceWithString:text];
+        line.voice = [AVSpeechSynthesisVoice voiceWithLanguage:voice.language] ?: voice;
+        readerVoice.line = line;
+        if (!cancelKey) registerKey(kVK_Escape,0,CancelKey,&cancelKey);
+        [readerVoice.voice speakUtterance:line];
+        return;
+    }
+    showStatus(@"Pasted · No macOS voice for this language",NO);
+}
+
+static void paste(NSString *text, NSArray *destination, NSString *status, NSString *readIn) {
     NSPasteboard *board = quickClipboard();
     NSArray *saved = destination ? clipboardItems() : nil;
     if (!destination || ![destination isEqual:pasteTarget(NULL)]) {
@@ -265,6 +357,7 @@ static void paste(NSString *text, NSArray *destination, NSString *status) {
     after(.25,^{
         if (board.changeCount == change) restoreClipboard(saved);
         leave(status);
+        readTranslation(text,readIn);
     });
 }
 
@@ -308,7 +401,7 @@ static void translateSentences(NSString *text, NSArray<NSValue *> *ranges, NSUIn
         [output appendString:[text substringFromIndex:end]];
         addToHistory([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],
                  [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],NO);
-        paste(output,destination,@"Translated");
+        paste(output,destination,@"Translated",target);
         return;
     }
     NSRange range = ranges[next].rangeValue;
@@ -337,11 +430,6 @@ static void translateSelected(NSString *text, NSArray *destination) {
         leave([NSString stringWithFormat:@"Translation model not ready · %@",packName(pack)]);
         return;
     }
-    // Loading another pair would push the live one out of memory.
-    if (captionsActive() && choice.enabled) for (NSString *pack in route) if (![choice.translationPacks containsObject:pack]) {
-        leave([NSString stringWithFormat:@"Stop captions to translate from %@",speechName(source)]);
-        return;
-    }
     NSMutableArray<NSValue *> *ranges = NSMutableArray.array;
     [text enumerateSubstringsInRange:NSMakeRange(0,text.length) options:NSStringEnumerationBySentences
         usingBlock:^(NSString *part, NSRange range, NSRange enclosing, BOOL *stop) {
@@ -354,10 +442,14 @@ static void translateSelected(NSString *text, NSArray *destination) {
 }
 
 static BOOL needsAccessibility(void) {
+#ifdef GLANCE_TEST
+    return NO; // The test app substitutes a private pasteboard and a fake field.
+#else
     if (accessibilityAllowed(NO)) return NO;
     accessibilityAllowed(YES);
     showStatus(@"Allow Glance in Accessibility, then try again",NO);
     return YES;
+#endif
 }
 
 static void startTranslating(void) {
@@ -391,12 +483,12 @@ static BOOL microphoneDenied(void) {
     return status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted;
 }
 
-BOOL dictationTranslationReady(void) {
+BOOL translationAvailable(NSString *target) {
     LanguageChoice *choice = LanguageChoice.current;
-    if (!choice.target.length) return NO;
+    if (!target.length) return NO;
     for (NSString *source in choice.sources) {
-        if (sameLanguage(source,choice.target)) continue;
-        NSArray *route = translationRoute(source,choice.target);
+        if (sameLanguage(source,target)) continue;
+        NSArray *route = translationRoute(source,target);
         if (!route.count) return NO;
         for (NSString *pack in route) if (!packInstalled(pack)) return NO;
     }
@@ -428,9 +520,9 @@ static void finishDictation(NSArray *destination, NSString *error) {
         } else {
             waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
                 if (current != attempt) return;
-                addToHistory(original,translated ?: @"",NO);
+                rememberDictation(original,translated);
                 // No synthetic keystroke if the shortcut modifiers are still down.
-                paste(translated ?: original,released ? destination : nil,translated ? @"Translation pasted" : @"Pasted");
+                paste(translated ?: original,released ? destination : nil,translated ? @"Translation pasted" : @"Pasted",utterance.target);
             });
         }
     }];
@@ -459,15 +551,34 @@ static void beginDictation(QuickAction action, NSTimeInterval time, NSString *ta
 }
 
 static void startDictating(QuickAction action, NSTimeInterval time) {
-    if (captionsActive()) { showStatus(@"Stop captions to dictate",NO); return; }
+    NSString *target = action == DictateTranslated ?
+        dictationTarget(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier) : nil;
     if (!LanguageChoice.current.speechReady) { showStatus(@"Open Languages to download speech",NO); return; }
-    if (action == DictateTranslated && !dictationTranslationReady()) {
-        showStatus(@"Open Translation to download the language pack",NO);
+    if (action == DictateTranslated && !translationAvailable(target)) {
+        showStatus(@"Open Shortcuts → Dictation to check languages",NO);
         return;
     }
     if (microphoneDenied()) { showStatus(@"Allow Glance in Microphone settings",NO); return; }
     if (needsAccessibility()) return;
-    beginDictation(action,time,action == DictateTranslated ? LanguageChoice.current.target : nil);
+    beginDictation(action,time,target);
+}
+
+static void repeatDictation(void) {
+    NSString *text = lastDictation();
+    if (!text.length) { showStatus(@"No recent dictation",NO); return; }
+    if (needsAccessibility()) return;
+    BOOL secure = NO;
+    NSArray *destination = pasteTarget(&secure);
+    if (secure) { showStatus(@"Can’t paste into a password field",NO); return; }
+    if (!destination) { showStatus(@"Choose a text field to paste",NO); return; }
+    NSUInteger current = ++attempt;
+    enter(QuickRepeating);
+    waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
+        if (current != attempt) return;
+        if (!released) { leave(@"Release the shortcut and try again"); return; }
+        if (!lastDictation() || ![destination isEqual:pasteTarget(NULL)]) { leave(@"Cancelled"); return; }
+        paste(text,destination,@"Pasted last dictation",nil);
+    });
 }
 
 static void cancelQuickAction(void) {
@@ -482,15 +593,17 @@ static void cancelQuickAction(void) {
 
 void handleQuickKey(uint32_t identifier, BOOL down, NSTimeInterval time) {
     if (identifier == CancelKey) {
-        if (down) cancelQuickAction();
+        if (down) { stopReadingTranslation(); cancelQuickAction(); }
         return;
     }
     QuickAction action = identifier - FirstQuickKey;
-    if (action >= QuickActionCount || quickHeld[action] == down) return;
+    if (action >= QuickActionCount || !enabledAction(action) || quickHeld[action] == down) return;
     quickHeld[action] = down;
     if (stage == QuickIdle) {
         if (!down) return;
+        stopReadingTranslation();
         if (action == TranslateSelection) startTranslating();
+        else if (action == PasteLastDictation) repeatDictation();
         else startDictating(action,time);
         return;
     }

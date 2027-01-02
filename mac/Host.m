@@ -484,11 +484,24 @@ static void prepareQuickPanel(void) {
     translatedStream = [[CaptionStream alloc] initWithField:translatedPreview translation:YES];
 }
 
+static CGFloat quickWidth, quickHeight;
 static CGFloat sizeQuickPanel(CGFloat width, CGFloat height) {
+    quickWidth = width;
+    quickHeight = height;
     NSScreen *display = dockScreen();
     CGFloat camera = display.safeAreaInsets.top, top = dockSpot(display).y;
     width = MIN(width,NSWidth(display.frame)-32);
-    if (panel.visible && surface.docked && !panelMotion.closing) {
+    // Leave room for the caption, even when it grows to include replies.
+    BOOL separate = captionsActive();
+    quickPanel.contentView.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
+        (separate ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);
+    if (separate) {
+        NSRect area = display.visibleFrame;
+        camera = 0;
+        top = NSMinY(area)+24+height;
+        NSRect below = NSMakeRect(NSMidX(area)-width/2,top-height,width,height+12);
+        if (NSIntersectsRect(below,onScreen(surface.canvas))) top = NSMaxY(area)-24;
+    } else if (panel.visible && surface.docked && !panelMotion.closing) {
         if (surface.notchState == NotchExpanded) top = NSMinY(onScreen(surface.canvas))+notchBleed;
         camera = 0;
     } else if (!camera) top += headerHeight(display);
@@ -685,6 +698,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
     [surface setBoundsOrigin:NSMakePoint(-side,-below)];
     surface.docked = dock;
+    if (quickPanel.visible && captionsActive()) sizeQuickPanel(quickWidth,quickHeight);
     surface.floating = floating && !strip;
     surface.menuHeight = inset;
     surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
@@ -1343,6 +1357,7 @@ uint64_t gc_open(void) {
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
                                              GetApplicationEventTarget(),0,&hotKey) != noErr;
+        dictationTarget(nil);
         listenForQuickKeys(YES);
         preparePanel();
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -1377,6 +1392,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         starting = preparing;
         live = recording;
         if (changed) {
+            if (recording || preparing) stopReadingTranslation();
             sampleReady = NO;
             clearReplies();
             if (preparing) noMicrophone = NO;
@@ -1402,6 +1418,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [NSUserDefaults.standardUserDefaults setInteger:layout forKey:@"Options"];
         }
         finishing = stopping;
+        if (quickPanel.visible) sizeQuickPanel(quickWidth,quickHeight);
         if (ended) reportSavingProblem();
         if (changed || stopping) updateReplyShortcut();
         bilingual = showTranslation;

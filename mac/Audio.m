@@ -5,6 +5,7 @@
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <stdatomic.h>
+#import <os/lock.h>
 #import <Accelerate/Accelerate.h>
 #import <AudioToolbox/AudioToolbox.h>
 
@@ -69,7 +70,7 @@ typedef struct {
 - (NSError *)drain;
 @end
 
-static void receive(Ring *r, const AudioBufferList *list) {
+static void writeSamples(Ring *r, const AudioBufferList *list, BOOL silence) {
     if (!list || list->mNumberBuffers == 0) return;
     AudioBuffer b = list->mBuffers[0];
     if (!b.mData || b.mNumberChannels != 1) return;
@@ -78,9 +79,18 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (n > Capacity - (start - atomic_load(&r->read))) return;
     unsigned pos = start % Capacity;
     unsigned first = MIN(n,Capacity-pos);
-    memcpy(r->samples+pos,b.mData,first*sizeof(float));
-    if (n>first) memcpy(r->samples,(float *)b.mData+first,(n-first)*sizeof(float));
+    if (silence) {
+        memset(r->samples+pos,0,first*sizeof(float));
+        if (n>first) memset(r->samples,0,(n-first)*sizeof(float));
+    } else {
+        memcpy(r->samples+pos,b.mData,first*sizeof(float));
+        if (n>first) memcpy(r->samples,(float *)b.mData+first,(n-first)*sizeof(float));
+    }
     atomic_store(&r->write,start+n);
+}
+
+static void receive(Ring *r, const AudioBufferList *list) {
+    writeSamples(r,list,NO);
 }
 
 @implementation AudioFeed
@@ -148,16 +158,97 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, Reco
     } else [decoder feed:take(system ?: mic,n).bytes count:n];
 }
 
+// One hardware tap, including when captions start during a dictation. Main
+// swaps feeds under the lock. The audio thread never waits on the UI.
+@interface MicrophoneRoutes : NSObject {
+@public
+    os_unfair_lock lock;
+    AudioFeed *captions, *typing;
+    dispatch_source_t captionSignal, typingSignal;
+}
+@end
+@implementation MicrophoneRoutes
+- (BOOL)setFeed:(AudioFeed *)feed wake:(dispatch_source_t)signal dictation:(BOOL)forTyping {
+    os_unfair_lock_lock(&lock);
+    if (forTyping) { typing = feed; typingSignal = signal; }
+    else { captions = feed; captionSignal = signal; }
+    BOOL used = typing || captions;
+    os_unfair_lock_unlock(&lock);
+    return used;
+}
+@end
+
+// Reserve the mic through startup and input changes, even before a dictation
+// feed is ready. Silence keeps the caption echo reference aligned with the call.
+static _Atomic bool reservingMic;
+static void routeMicrophone(MicrophoneRoutes *routes, const AudioBufferList *list) {
+    if (!os_unfair_lock_trylock(&routes->lock)) return;
+    if (routes->captions) {
+        writeSamples(&routes->captions->ring,list,routes->typing || atomic_load(&reservingMic));
+        dispatch_source_merge_data(routes->captionSignal,1);
+    }
+    if (routes->typing) {
+        receive(&routes->typing->ring,list);
+        dispatch_source_merge_data(routes->typingSignal,1);
+    }
+    os_unfair_lock_unlock(&routes->lock);
+}
+
+@interface MicrophoneInput : NSObject {
+@public
+    AVAudioEngine *engine;
+    MicrophoneRoutes *routes;
+    double rate;
+    BOOL micTap;
+    NSString *deviceUID;
+}
+@end
+static MicrophoneInput *sharedInput;
+@implementation MicrophoneInput
+- (NSString *)open:(NSString *)micUID {
+    deviceUID = micUID;
+    routes = MicrophoneRoutes.new;
+    engine = [AVAudioEngine new];
+    AVAudioInputNode *node = engine.inputNode;
+    if (!selectMicrophone(node,micUID)) return @"Selected microphone unavailable. Choose another input in Glance.";
+    AVAudioFormat *format = [node outputFormatForBus:0];
+    if (!format.channelCount || format.sampleRate <= 0 || format.commonFormat != AVAudioPCMFormatFloat32 ||
+        (format.interleaved && format.channelCount > 1))
+        return @"No usable microphone. Choose another input in Glance, then start again.";
+    rate = format.sampleRate;
+    MicrophoneRoutes *outputs = routes;
+    AVAudioNodeTapBlock capture = ^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        routeMicrophone(outputs,buffer.audioBufferList);
+    };
+    NSError *error = nil;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27, *)) {
+        if (![node installTapOnBus:0 bufferSize:1024 format:nil error:&error block:capture])
+            return error.localizedDescription ?: @"Couldn’t connect the microphone.";
+    } else
+#endif
+    {
+        [node installTapOnBus:0 bufferSize:1024 format:nil block:capture];
+    }
+    micTap = YES;
+    if (![engine startAndReturnError:&error]) return error.localizedDescription ?: @"Couldn’t start the microphone.";
+    return nil;
+}
+- (void)close {
+    if (micTap) [engine.inputNode removeTapOnBus:0];
+    [engine stop];
+}
+@end
+
 @interface Sound : NSObject {
     AudioObjectID tap, aggregate;
     AudioDeviceIOProcID proc;
     AudioFeed *system, *mic;
-    AVAudioEngine *engine;
     id inputObserver;
     dispatch_queue_t worker, lane;
     dispatch_source_t wake;
     Recognizer *decoder, *own;
-    BOOL running, connected, micTap, replacing;
+    BOOL running, connected, attached, replacing;
     NSString *micUID;
     NSTimeInterval connectedAt;
     _Atomic float level;
@@ -245,41 +336,32 @@ static Sound *active;
     return AudioDeviceStart(aggregate,proc);
 }
 
+- (BOOL)isDictation { return NO; }
+
 - (NSString *)connectMicrophone {
-    engine = [AVAudioEngine new];
-    AVAudioInputNode *node = engine.inputNode;
-    if (!selectMicrophone(node,micUID)) return @"Selected microphone unavailable. Choose another input in Glance.";
-    AVAudioFormat *format = [node outputFormatForBus:0];
-    if (!format.channelCount || format.sampleRate <= 0 || format.commonFormat != AVAudioPCMFormatFloat32 ||
-        (format.interleaved && format.channelCount > 1))
-        return @"No usable microphone. Choose another input in Glance, then start again.";
-    AudioFeed *feed = [[AudioFeed alloc] initWithRate:format.sampleRate];
-    if (!feed) return @"Glance couldn’t convert the microphone input to speech audio.";
-    dispatch_source_t signal = wake;
-    // Keep the native input format. For planar multi-channel devices the
-    // first channel supplies the mono speech input.
-    AVAudioNodeTapBlock capture = ^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        receive(&feed->ring,buffer.audioBufferList);
-        dispatch_source_merge_data(signal,1);
-    };
-    NSError *error = nil;
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-    if (@available(macOS 27, *)) {
-        if (![node installTapOnBus:0 bufferSize:1024 format:nil error:&error block:capture])
-            return error.localizedDescription ?: @"Couldn’t connect the microphone.";
-    } else
-#endif
-    {
-        [node installTapOnBus:0 bufferSize:1024 format:nil block:capture];
+    MicrophoneInput *input = sharedInput ?: MicrophoneInput.new;
+    if (sharedInput && ![(input->deviceUID ?: @"") isEqual:(micUID ?: @"")])
+        return @"Finish dictating before changing microphones.";
+    if (!sharedInput) {
+        NSString *error = [input open:micUID];
+        if (error) { [input close]; return error; }
     }
-    micTap = YES;
-    if (![engine startAndReturnError:&error]) return error.localizedDescription ?: @"Couldn’t start the microphone.";
+    AudioFeed *feed = [[AudioFeed alloc] initWithRate:input->rate];
+    if (!feed) {
+        if (!sharedInput) [input close];
+        return @"Glance couldn’t convert the microphone input to speech audio.";
+    }
+    sharedInput = input;
+    [self useMicrophone:feed];
+    [input->routes setFeed:feed wake:wake dictation:self.isDictation];
+    attached = YES;
     __weak Sound *weakSelf = self;
     inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
-        object:engine queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        object:input->engine queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (sharedInput != input) return;
+            [weakSelf disconnectMicrophone];
             [weakSelf replaceMicrophone:0];
         }];
-    [self useMicrophone:feed];
     return nil;
 }
 
@@ -290,12 +372,14 @@ static Sound *active;
 }
 
 - (void)disconnectMicrophone {
-    if (inputObserver) [NSNotificationCenter.defaultCenter removeObserver:inputObserver];
+    if (!attached) return;
+    attached = NO;
+    [NSNotificationCenter.defaultCenter removeObserver:inputObserver];
     inputObserver = nil;
-    if (micTap) [engine.inputNode removeTapOnBus:0];
-    micTap = NO;
-    [engine stop];
-    engine = nil;
+    if (![sharedInput->routes setFeed:nil wake:nil dictation:self.isDictation]) {
+        [sharedInput close];
+        sharedInput = nil;
+    }
 }
 
 // Without a microphone, still caption the other side.
@@ -439,6 +523,12 @@ float dictationLevel(void) { return dictation.currentLevel; }
 BOOL dictationSilent(void) { return dictation.silent; }
 
 @implementation Dictation
+- (BOOL)isDictation { return YES; }
+- (void)end:(NSString *)error {
+    [super end:error];
+    if (dictation == self) atomic_store(&reservingMic,false);
+}
+
 // Start the mic as the model loads so a cold start doesn't clip the first
 // word. The ring is drained on the same serial worker, behind the load.
 - (void)load:(NSUInteger)language source:(AudioSource)source {
@@ -460,6 +550,7 @@ BOOL dictationSilent(void) { return dictation.silent; }
 @end
 
 void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate update, void (^done)(NSString *error)) {
+    atomic_store(&reservingMic,true);
     dictation = Dictation.new;
     dictation.ready = ready;
     dictation.done = done;
@@ -471,11 +562,10 @@ void stopDictation(BOOL keep) {
     Dictation *ending = dictation;
     // Hand over at once when cancelled, so a new one can start while it closes.
     if (!keep) {
-        dictation = nil;
         [ending end:nil];
+        dictation = nil;
     } else if (ending) {
-        // Key-up often lands in the last syllable. Esc and starting captions
-        // still stop immediately. A delayed stop must never close a new mic.
+        // Keep the last syllable. A delayed stop must never close a new mic.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             if (dictation == ending) [ending end:nil];
         });
@@ -483,7 +573,6 @@ void stopDictation(BOOL keep) {
 }
 
 void gc_start(uint64_t language, uint64_t source) {
-    [dictation end:@"Captions started"];
     active = [Sound new];
     [active begin:language source:source];
 }

@@ -179,6 +179,88 @@ static TestDictation *testMicrophone(void (^done)(NSString *)) {
     return sound;
 }
 
+static void testSharedMic(void) {
+    // Drive the same input callback used by the native tap in both start orders.
+    for (int first = 0; first <= 1; first++) {
+        MicrophoneRoutes *routes = MicrophoneRoutes.new;
+        AudioFeed *caption = [[AudioFeed alloc] initWithRate:16000];
+        AudioFeed *reply = [[AudioFeed alloc] initWithRate:16000];
+        dispatch_source_t wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,dispatch_get_main_queue());
+        dispatch_resume(wake);
+        float sample = .25;
+        AudioBufferList list = {.mNumberBuffers=1,.mBuffers[0]={1,sizeof(sample),&sample}};
+        if (first) [routes setFeed:reply wake:wake dictation:YES];
+        [routes setFeed:caption wake:wake dictation:NO];
+        if (!first) {
+            atomic_store(&reservingMic,true);
+            routeMicrophone(routes,&list);
+            [routes setFeed:reply wake:wake dictation:YES];
+            atomic_store(&reservingMic,false);
+        }
+        routeMicrophone(routes,&list);
+        NSCAssert(atomic_load(&reply->ring.write) == 1 && reply->ring.samples[0] == sample,@"Reply hears the mic");
+        NSCAssert(atomic_load(&caption->ring.write) == 2-first && !caption->ring.samples[0] && !caption->ring.samples[1],
+                  @"Real-time caption stream gets silence during startup and dictation");
+        NSCAssert([routes setFeed:nil wake:nil dictation:!first],@"Keep shared hardware open");
+        routeMicrophone(routes,&list);
+        NSCAssert(first ? reply->ring.samples[1] == sample : caption->ring.samples[2] == sample,
+                  @"Survivor keeps receiving input");
+        NSCAssert(![routes setFeed:nil wake:nil dictation:first],@"Last user closes the tap");
+        dispatch_source_cancel(wake);
+    }
+}
+
+// Use the real attach/detach paths with a synthetic hardware tap.
+@interface CallInput : Sound
+@end
+@implementation CallInput
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+@end
+@interface ReplyInput : Dictation
+@end
+@implementation ReplyInput
+- (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
+@end
+
+static void testOverlappingSessions(void) {
+    for (int first = 0; first <= 1; first++) {
+        __block BOOL ready = NO, done = NO;
+        sharedInput = MicrophoneInput.new;
+        sharedInput->deviceUID = [NSUserDefaults.standardUserDefaults stringForKey:MicrophonePreference];
+        sharedInput->rate = 16000;
+        MicrophoneRoutes *outputs = sharedInput->routes = MicrophoneRoutes.new;
+        active = CallInput.new;
+        dictation = ReplyInput.new;
+        dictation.ready = ^{ ready = YES; };
+        dictation.done = ^(NSString *error) { NSCAssert(!error,@"Clean shutdown"); done = YES; };
+        dictation.update = ^(BOOL final, NSUInteger language, NSString *text) {};
+        if (first) {
+            [dictation begin:0 source:Microphone];
+            runUntil(^BOOL{ return ready; });
+        }
+        [active begin:0 source:Microphone];
+        expectEvent(AudioReady);
+        if (!first) {
+            [dictation begin:0 source:Microphone];
+            runUntil(^BOOL{ return ready; });
+        }
+        NSCAssert(outputs->captions && outputs->typing && outputs == sharedInput->routes,@"One tap for both sessions");
+        if (first) {
+            gc_stop();
+            expectEvent(Stopped);
+            NSCAssert(!outputs->captions && outputs->typing && sharedInput && !done,@"Keep dictation alive");
+        }
+        stopDictation(NO);
+        runUntil(^BOOL{ return done; });
+        if (!first) {
+            NSCAssert(outputs->captions && !outputs->typing && sharedInput && active,@"Keep captions alive");
+            gc_stop();
+            expectEvent(Stopped);
+        }
+        NSCAssert(!active && !dictation && !sharedInput && !atomic_load(&reservingMic),@"Last consumer releases hardware");
+    }
+}
+
 static void testInputFeedback(void) {
     NSCAssert(selectMicrophone(nil,nil) && !selectMicrophone(nil,@"nonexistent.test.input"),
               @"A missing device never falls through to a different microphone");
@@ -372,6 +454,8 @@ int main(void) {
         testStartup();
         testDictation();
         testInputFeedback();
+        testSharedMic();
+        testOverlappingSessions();
         testRouting();
         testEcho();
         puts("System, mic and combined input passed: permission, cancellation, routing, 48/44.1 kHz clocks, echo and stop.");
