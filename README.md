@@ -109,13 +109,15 @@ Open **Shortcuts** in the menu bar to change, remove or restore these two shortc
 
 ### Suggested replies
 
-Open **Copilot** in the menu bar, turn on **Suggest replies** to show the models, choose a provider and model, then click **Save**. Try **Preview** to use a sample question without turning on audio capture. Click the small reply arrow beside the language in **Notch**, or press **⌥⌘A** in any layout. The shortcut also works before anyone speaks.
+Open **Copilot** in the menu bar, turn on **Suggest replies**, choose a provider and model, then click **Save**. Use **Preview** to try a sample question without capturing audio.
 
-Replies stay on until you click the arrow or press **⌥⌘A** again. Captions keep moving while Glance follows the conversation, including what it suggested earlier, and offers a new reply after each short pause. The last suggestion stays on screen until the next one is ready. The model can also pass when nothing needs an answer. Silence and looking back don't stop replies. Stopping captions does, and so do two provider errors in a row.
+Click the reply arrow in **Notch** or **Floating**, or press **⌥⌘A** in any layout. You can use the shortcut before anyone speaks. **Live replies** shows which provider is active. Click **Stop** or press **⌥⌘A** again to end suggestions while captions continue.
 
-Click the mint reply to copy it. A checkmark briefly replaces the arrow. When translation is enabled, Glance translates the reply separately with your local language pack. Click that line to copy just the translation. Suggestions are text only. They never speak, send a message or become part of your transcript.
+Glance suggests one short sentence after a pause. New words clear the old suggestion right away. With **System + mic**, Glance also clears it and cancels any pending request when it recognizes your answer. With **Microphone** alone, Glance can’t tell who is speaking. The model can skip a turn when there’s nothing to say.
 
-With **System + mic**, Glance knows which words are yours and never answers them. With **Microphone** alone it can't tell who is speaking.
+Click the mint sentence to copy it. When translation is on, Glance translates the reply with your local language pack. Click the translation to copy it separately. Glance never speaks a suggestion, sends it as a message or adds it to your transcript.
+
+Looking back hides suggestions until you return to **Live**. After six seconds of silence, the overlay collapses while replies stay on. In the quiet notch, click the provider name to stop replies. Stopping captions or switching providers ends live replies. After two consecutive provider errors, Glance pauses requests until you stop and restart replies.
 
 Copilot is off by default. Glance uses your existing **Codex**, **Claude Code**, **Cursor** or **OpenCode** CLI sign-in. You can also choose a local chat model installed in **Ollama**. Glance reads model lists from the providers and available T3 Code caches. Credentials stay with each CLI.
 

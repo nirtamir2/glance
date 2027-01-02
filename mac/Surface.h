@@ -7,7 +7,7 @@ typedef NS_ENUM(NSInteger, NotchState) { NotchClosed, NotchListening, NotchExpan
 
 @interface CaptionSurface : NSView
 @property BOOL docked, revealMenu, floating;
-@property BOOL reviewing, showHint, replyButton, starting;
+@property BOOL reviewing, showHint, replyButton, showModeWhenQuiet;
 @property uint64_t secondsBehind;
 // The notch at full size. The view can extend past it, so the captions have
 // room to stretch away and floating controls have a place to sit.

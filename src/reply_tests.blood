@@ -65,3 +65,27 @@ test "a long call keeps its last 300 phrases and a cleared one stops" {
     reset(mut s)
     assert !s.replying && reply_start(s) == 0
 }
+
+test "answering before a draft commits covers the draft and its later confirmation" {
+    let s = Session { starting: true, audio: 2, translate: false }
+    ready(mut s)
+    let _ = ingest(mut s, "Does Friday work?", 0, false, false, 10)
+    assert reply_due(s)
+    let _ = remember(mut s, "Let me check.", 0, 20)
+    start_replies(mut s)
+    assert !reply_due(s)
+    let _ = ingest(mut s, "Does Friday work?", 0, true, false, 30)
+    assert !reply_due(s)
+    let _ = ingest(mut s, "What about Monday?", 0, true, false, 40)
+    assert reply_due(s)
+}
+
+test "starting replies during silence waits for fresh words" {
+    let s = Session { listening: true, translate: false }
+    let _ = ingest(mut s, "An old question?", 0, true, false, 10)
+    s.visible = false
+    start_replies(mut s)
+    assert s.replying && !s.visible && !reply_due(s)
+    let _ = ingest(mut s, "A new question?", 0, false, false, 8000)
+    assert s.visible && reply_due(s)
+}

@@ -15,7 +15,7 @@ typedef void (^ReplyCompletion)(NSString *answer, NSString *error);
 @interface ReplyRequest : NSObject
 + (void)prepare:(ReplyModel *)model;
 + (instancetype)requestForModel:(ReplyModel *)model;
-// A model may pass once it has already offered something in this conversation.
+// Live suggestions may pass. Preview should demonstrate a reply.
 - (void)start:(NSString *)conversation language:(NSString *)language mayPass:(BOOL)mayPass
     progress:(ReplyProgress)progress completion:(ReplyCompletion)completion;
 - (void)cancel;
@@ -40,12 +40,13 @@ NSString *replyExecutable(NSString *provider);
 NSMutableDictionary *replyEnvironment(NSString *path);
 
 @interface ReplyButton : NSButton
-@property BOOL active;
+- (CGFloat)titleWidth;
 @end
 
 typedef NS_ENUM(NSUInteger, ReplyState) { ReplyWaiting, ReplyStreaming, ReplyReady, ReplyFailed };
 @interface ReplyLine : NSView
+@property(readonly) ReplyButton *stop;
 - (void)clear;
 - (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state
-          width:(CGFloat)width minimum:(CGFloat)minimum;
+         status:(NSString *)status width:(CGFloat)width minimum:(CGFloat)minimum;
 @end

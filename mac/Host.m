@@ -54,14 +54,13 @@ static EventHotKeyRef hotKey, historyKey, suggestKey;
 static ReplyButton *replyButton;
 static ReplyLine *replyLine;
 // Replies stay on across turns. At most one request is in flight.
-static BOOL replying, repliesHalted, turnWaiting, sampleReady;
+static BOOL replying, repliesHalted, sampleReady;
 static ReplyRequest *reply;
 static ReplyState replyState;
-static NSString *suggestion, *meaning, *conversation, *heardWords;
+static NSString *replyProvider, *suggestion, *meaning, *conversation, *heardWords;
 static NSUInteger conversationStart, replyTurn, replyFailures;
 static NSMutableArray<NSArray *> *offers;
 static NSTimer *turnTimer;
-static CFTimeInterval askedAt;
 static CGFloat replyHeight;
 // The notch is always as wide as its captions. Floating captions match, so
 // they keep their size and words on the way between the two.
@@ -180,7 +179,10 @@ static void preparePanel(void) {
     for (NSView *view in @[pauseButton,liveButton,replyButton]) [captionBar addSubview:view];
     returnButton = control(ReturnButton.class,@"",@"Return to the top of this screen",@selector(dock:));
     replyLine = [[ReplyLine alloc] initWithFrame:NSZeroRect];
+    replyLine.stop.target = LiveAction.class;
+    replyLine.stop.action = @selector(ask:);
     replyLine.hidden = YES;
+    replyButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
     [surface addSubview:replyLine];
     [surface addSubview:returnButton];
     drag = CaptionDrag.new;
@@ -223,7 +225,7 @@ static NSRect onScreen(NSRect rect) {
 // Quiet notches, click-through layouts and a preview that is still playing
 // can't be dragged.
 static BOOL grabbable(void) {
-    return panel.visible && !panelMotion.closing && !previewStep && (surface.docked ? hasPhrase || sampleReady || replying : surface.floating);
+    return panel.visible && !panelMotion.closing && !previewStep && (surface.docked ? hasPhrase || sampleReady : surface.floating);
 }
 
 static void showBar(BOOL shown) {
@@ -245,8 +247,10 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
     BOOL beside = !inside && NSPointInRect(cursor,panel.frame);
     BOOL bypass = inside && (flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagCommand);
     BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
-    if (surface.docked) panel.ignoresMouseEvents = !grabbable() || bypass || beside;
-    else if (surface.floating) {
+    if (surface.docked) {
+        BOOL onStop = replying && !hasPhrase && NSPointInRect(cursor,onScreen(captionBar.frame));
+        panel.ignoresMouseEvents = (!grabbable() && !onStop) || bypass || beside;
+    } else if (surface.floating) {
         // Reach the controls without crossing the gap in a hurry.
         NSRect bar = NSInsetRect(captionBar.frame,-30,0);
         bar.size.height = NSMinY(body.frame)-NSMinY(bar);
@@ -254,9 +258,10 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
         showBar(reading || inside || below);
         panel.ignoresMouseEvents = beside && !below && !NSPointInRect(cursor,onScreen(returnButton.frame));
     } else {
-        NSPoint point = [panel convertPointFromScreen:cursor];
-        panel.ignoresMouseEvents = bypass || replyLine.hidden || replyState != ReplyReady ||
-                                   !NSPointInRect(point,replyLine.frame);
+        // Only live controls intercept clicks in the top and bottom layouts.
+        NSView *hit = [surface hitTest:[panel convertPointFromScreen:cursor]];
+        panel.ignoresMouseEvents = bypass || replyLine.hidden ||
+            ![hit isKindOfClass:ReplyButton.class] || ![(NSButton *)hit isEnabled];
     }
     liveButton.hidden = !movable || !reading || reveal;
     pauseButton.hidden = !movable || !live || finishing || !hasPhrase || reading || reveal;
@@ -301,14 +306,22 @@ static void resetStreams(void) {
     [translationStream reset];
 }
 
-static void clearReplies(void) {
-    replying = repliesHalted = turnWaiting = NO;
-    replyTurn++; // Rejects a late answer or translation.
+// A turn owns its pause, provider callbacks and local translation. Cancel them
+// together without losing conversation history or turning off live replies.
+static void cancelReplyTurn(void) {
+    replyTurn++;
     [turnTimer invalidate];
     turnTimer = nil;
     [reply cancel];
     reply = nil;
-    suggestion = meaning = conversation = heardWords = nil;
+}
+
+static void clearReplies(void) {
+    cancelReplyTurn();
+    suggestion = meaning = nil;
+    replyState = ReplyWaiting;
+    replying = repliesHalted = NO;
+    replyProvider = conversation = heardWords = nil;
     offers = nil;
     replyFailures = 0;
     replyHeight = 0;
@@ -474,7 +487,7 @@ static void placeControls(CGFloat height, CGFloat inset) {
     replyButton.hidden = !surface.replyButton;
     for (NSButton *button in @[pauseButton,liveButton,replyButton]) {
         if (button.hidden) continue;
-        CGFloat w = button == replyButton ? 32 : button == liveButton ? 66 : floating ? 72 : 28;
+        CGFloat w = button == replyButton ? replyButton.titleWidth : button == liveButton ? 66 : floating ? 72 : 28;
         button.frame = NSMakeRect(x,(h-30)/2,w,30);
         button.needsDisplay = YES;
         x += w;
@@ -488,7 +501,9 @@ static void placeControls(CGFloat height, CGFloat inset) {
         returnButton.frame = NSMakeRect(NSMaxX(body.frame)-19,NSMaxY(body.frame)-19,30,30);
     } else {
         // Line up the last circle with the margin on the other side.
-        captionBar.frame = NSMakeRect(NSMaxX(surface.canvas)-shoulder-14+5-x,height+floor((inset-h)/2),x,h);
+        CGFloat left = NSMaxX(surface.canvas)-shoulder-14+5-x;
+        if (replyButton.title.length) left = ceil(NSMidX(surface.canvas)+surface.cameraWidth/2)+5;
+        captionBar.frame = NSMakeRect(left,height+floor((inset-h)/2),x,h);
     }
     captionBar.needsDisplay = YES;
     returnButton.hidden = !floating || drag.held;
@@ -502,9 +517,11 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (carried) layout = 3;
     BOOL dock = layout == 0, floating = layout == 3, movable = dock || floating;
     BOOL compact = dock && !text;
+    BOOL strip = !dock && !text && replying;
     BOOL changingPlacement = surface.docked != dock;
     if (changingPlacement) [panelMotion reset:surface];
     CGFloat width = movable ? captionWidth : MIN(NSWidth(screen.visibleFrame)-32,706);
+    if (strip) width = 294;
     CGFloat pad = movable ? shoulder : 0, bleed = movable ? notchBleed : 0;
     CGFloat inner = width - 48;
     BOOL rtl = rightToLeft(text);
@@ -513,11 +530,21 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // The panel never measures its size from a draft, translation or history.
     CGFloat first = primaryHeight, second = dual ? secondaryHeight : 0;
     CGFloat insetY = 10;
-    // Grow for a longer reply, but never bounce back between turns.
-    CGFloat extra = replying ? [replyLine show:suggestion translation:dual ? meaning : nil state:replyState
-                                         width:inner minimum:replyHeight] : 0;
+    NSString *status = nil;
+    CGFloat extra = 0;
+    if (replying) {
+        status = [NSString stringWithFormat:@"%@ · %@",repliesHalted ? @"Replies paused" : @"Live replies",replyProvider];
+        if (!compact) {
+            NSString *answer = strip ? nil : reading ? @"Return to Live for suggestions" : suggestion;
+            ReplyState state = reading ? ReplyWaiting : replyState;
+            extra = [replyLine show:answer translation:dual && !reading && !strip ? meaning : nil state:state
+                             status:status width:inner minimum:strip ? 0 : replyHeight];
+        }
+    }
     replyHeight = extra;
-    CGFloat h = first + second + 2*insetY + (dual ? 4 : 0) + extra;
+    CGFloat h = strip ? extra : first + second + 2*insetY + (dual ? 4 : 0) + extra;
+    // Keep the outgoing captions in place while the notch fades their ink.
+    if (compact && replying && surface.docked && !body.hidden) h = NSHeight(body.frame);
     NSScreen *target = screen;
     NSPoint spot;
     if (dock) {
@@ -525,6 +552,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         spot = dockSpot(target);
     } else if (floating) {
         spot = floatingSpot(h-extra,h,&target);
+        if (strip) spot.x += (captionWidth-width)/2;
         if (carried) spot = drag.spot;
     } else {
         NSRect area = target.visibleFrame;
@@ -540,18 +568,20 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
     [surface setBoundsOrigin:NSMakePoint(-side,-below)];
     surface.docked = dock;
-    surface.floating = floating;
+    surface.floating = floating && !strip;
     surface.menuHeight = inset;
     surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
     surface.reviewing = reading;
-    surface.starting = starting;
+    surface.showModeWhenQuiet = starting || (compact && replying);
     panel.scrollEnabled = dock && hasPhrase && live;
     panel.ignoresMouseEvents = dock ? !(hasPhrase || sampleReady || replying) : !floating;
-    surface.replyButton = movable && (sampleReady || (live && (hasPhrase || replying) && !finishing)) && ReplyModel.current.enabled;
-    replyButton.active = replying;
-    NSString *title = replying ? @"Stop suggesting replies" : @"Suggest replies";
+    surface.replyButton = replying ? compact : movable && (sampleReady || (live && hasPhrase && !finishing)) && ReplyModel.current.enabled;
+    // Split the quiet status around the camera, even for long provider names.
+    replyButton.title = replying && compact ? replyProvider : @"";
+    NSString *title = replying ? @"Stop live replies" : @"Start live replies";
     replyButton.toolTip = suggestKey ? [title stringByAppendingString:@"  ⌥⌘A"] : title;
-    [replyButton setAccessibilityLabel:title];
+    replyLine.stop.toolTip = replyButton.toolTip;
+    [replyButton setAccessibilityLabel:replyButton.title.length ? [NSString stringWithFormat:@"%@, %@",status,title] : title];
     surface.mode = reading ? @"Paused" : starting ? @"Starting…" : !live ? @"Preview" :
                    audioSource == SystemSound || noMicrophone ? @"Mac audio" : audioSource == Microphone ? @"Mic" : @"Mac + mic";
     LanguageChoice *choice = LanguageChoice.current;
@@ -559,6 +589,10 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     NSString *from = several && !text.length ? @"AUTO" : speechBase(several ? speechCodes()[shownLanguage] : choice.source).uppercaseString;
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
     surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@ → %@",from,to] : from;
+    if (compact && replying) {
+        surface.languages = @"";
+        surface.mode = repliesHalted ? @"Replies paused" : @"Live replies";
+    }
     // Stretched captions move inside the window. It stays where it is.
     NSPoint pull = drag.offset;
     surface.pull = NSMakePoint(pull.x,-pull.y);
@@ -566,7 +600,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         body.frame = NSMakeRect(pad+pull.x,bleed+pull.y,width,h);
         replyLine.frame = NSMakeRect(pad+24+pull.x,bleed+pull.y,inner,extra);
     }
-    replyLine.hidden = !replying;
+    replyLine.hidden = !replying || compact;
     placeControls(bleed+h,inset);
     if (dock) showBar(YES);
     watchMenu(movable || replying);
@@ -583,12 +617,13 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     // Retain the outgoing ink only for the collapse. No word layout or
     // timeout is needed until speech actually arrives.
     if (compact) return;
+    original.superview.hidden = translation.superview.hidden = strip;
     original.superview.frame = NSMakeRect(24,h-insetY-first,inner,first);
     translation.superview.frame = NSMakeRect(24,insetY+extra,inner,second);
     original.frame = original.superview.bounds;
     translation.frame = translation.superview.bounds;
-    BOOL changed = [sourceFlow show:text width:inner rtl:rtl];
-    BOOL changedTarget = [targetFlow show:dual ? translated : @"" width:inner rtl:rightToLeft(translated)];
+    BOOL changed = [sourceFlow show:text ?: @"" width:inner rtl:rtl];
+    BOOL changedTarget = [targetFlow show:dual && translated ? translated : @"" width:inner rtl:rightToLeft(translated)];
     // After a resume, prime the word clocks at full contrast. Otherwise
     // the next partial would animate all the existing words again.
     if (!stream || changed) [speechStream updateAnimated:stream];
@@ -598,20 +633,30 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
     }
     if (movable || replying) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+    // Reply tokens and translations don't count as new speech.
+    if (live && replying && timeout.valid && !reading && !strip && !advance) return;
     [timeout invalidate];
-    if (replying || reading || starting || advance || drag.phase != DragIdle) { timeout = nil; return; }
+    if (strip || (replying && sampleReady) || reading || starting || advance || drag.phase != DragIdle) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
 }
 
-// Silence ends a speech turn, not the audio session. Only the notch has
-// a persistent listening indicator. Stop, errors and preview still hide.
+// Active replies keep a small Stop control in every layout during silence.
 void gc_quiet(uint64_t layout, bool dual) {
     @autoreleasepool {
         if (replying) {
-            // Keep the last suggestion up while the line is quiet.
+            cancelReplyTurn();
+            if (!repliesHalted) {
+                suggestion = @"Listening…";
+                meaning = nil;
+                replyState = ReplyWaiting;
+            }
+            replyHeight = 0;
+            [replyLine clear];
             hasPhrase = reading = NO;
             refreshAfter(0);
-            render(@"",@"",NO,layout,dual);
+            [timeout invalidate];
+            timeout = nil;
+            render(nil,nil,NO,layout,dual);
             return;
         }
         if (layout != 0) { gc_hide(); return; }
@@ -653,6 +698,7 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
         }
         correctionDeadline = 0;
         refreshAfter(paused ? 0 : delay/1000.0);
+        if (!hasPhrase || index != displayedIndex || ![words isEqual:original.stringValue]) [timeout invalidate];
         displayedIndex = index;
         seenAt = stamp;
         shownLanguage = source;
@@ -669,7 +715,8 @@ static void redraw(NSUInteger layout, BOOL words) {
 }
 
 static void redrawReplies(void) {
-    if (sampleReady || (live && !finishing && (hasPhrase || replying))) redraw(position,hasPhrase || sampleReady);
+    if (sampleReady || (live && !finishing && hasPhrase)) redraw(position,YES);
+    else if (live && replying && !finishing) render(nil,nil,NO,position,bilingual);
 }
 
 // Find where captions at a spot would land, and move the spot there.
@@ -795,8 +842,7 @@ void placeCaptions(NSUInteger layout) {
     }
 }
 
-// Put each suggestion back where it was offered. With only the other side
-// audible, this is how the model can tell what you probably said.
+// Keep prior suggestions in context, distinct from what the speaker actually said.
 static NSString *conversationWithOffers(void) {
     NSMutableArray *rows = NSMutableArray.array;
     NSUInteger line = conversationStart, next = 0;
@@ -812,62 +858,46 @@ static NSString *conversationWithOffers(void) {
 }
 
 static void showReply(NSString *text, NSString *translated, ReplyState state) {
+    // Draft after draft can restart the pause without changing the visible state.
+    if (replyState == state && [suggestion isEqual:text] && meaning == translated) return;
     suggestion = text;
     meaning = translated;
     replyState = state;
     redrawReplies();
 }
 
-static void askForReply(void);
-
-// Leave the current suggestion alone while you may be reading it, then
-// replace both lines together.
 static void offerReply(NSString *answer, NSUInteger end, NSString *source) {
-    NSArray *offer = @[@(end),answer];
-    [offers addObject:offer];
+    [offers addObject:@[@(end),answer]];
+    showReply(answer,nil,ReplyReady);
     NSString *target = LanguageChoice.current.target;
-    BOOL translate = bilingual && ![speechBase(source) isEqual:target] && targetNames()[target];
-    BOOL first = replyState != ReplyReady;
-    if (!translate || first) showReply(answer,nil,ReplyReady);
-    if (!translate) return;
-    // The next question may already be on its way. Only a newer offer or a
-    // stop makes this one stale.
+    if (!bilingual || sameLanguage(source,target) || !targetNames()[target]) return;
+    NSUInteger turn = replyTurn;
     translateReply(answer,source,target,^(NSString *text) {
-        if (offers.lastObject == offer) showReply(answer,text.length ? text : nil,ReplyReady);
+        if (turn == replyTurn && text.length) showReply(answer,text,ReplyReady);
     });
 }
 
 static void finishReply(NSString *answer, NSString *error, NSUInteger end, NSString *source, NSString *last) {
     reply = nil;
-    BOOL again = turnWaiting && !turnTimer;
-    turnWaiting = NO;
-    BOOL repeated = answer && [answer isEqual:last];
-    BOOL passed = answer && offers.count && (repeated || replyPassed(answer) || [answer isEqual:offers.lastObject[1]]);
-    if (!error && !passed && (repeated || replyPassed(answer))) error = @"The model had no reply. Try a different model.";
+    BOOL passed = answer && (replyPassed(answer) || [answer isEqual:last] || [answer isEqual:offers.lastObject[1]]);
+    if (sampleReady && passed) error = @"The model had no reply. Try a different model.";
     if (error) {
         // One timeout shouldn't end the session. A bad sign-in or a used-up
         // limit shouldn't keep asking on every turn either.
         repliesHalted = ++replyFailures >= 2 || sampleReady;
-        if (repliesHalted || replyState != ReplyReady) showReply(error,nil,ReplyFailed);
+        showReply(error,nil,ReplyFailed);
     } else {
         replyFailures = 0;
         if (!passed) offerReply(answer,end,source);
-        else if (replyState != ReplyReady) showReply(@"Listening…",nil,ReplyWaiting);
+        else showReply(@"Listening…",nil,ReplyWaiting);
     }
     if (repliesHalted || finishing || !(live || sampleReady)) return;
     [ReplyRequest prepare:ReplyModel.current];
-    if (again) askForReply();
 }
 
 static void askForReply(void) {
     turnTimer = nil;
     if (!replying || repliesHalted || !conversation.length || !ReplyModel.current.enabled) return;
-    if (reply) {
-        // Let an answer land before asking again, unless it's too slow to help.
-        if (CACurrentMediaTime()-askedAt < 12) { turnWaiting = YES; return; }
-        [reply cancel];
-    }
-    turnWaiting = NO;
     NSArray *rows = [conversation componentsSeparatedByString:@"\n"];
     NSString *last = rows.lastObject, *spoken = last;
     for (NSString *label in @[@"Them: ",@"Me: "]) if ([last hasPrefix:label]) spoken = [last substringFromIndex:label.length];
@@ -875,13 +905,9 @@ static void askForReply(void) {
     LanguageChoice *choice = LanguageChoice.current;
     NSString *source = choice.sources.count > 1 ? speechCodes()[heardLanguage] : choice.source;
     reply = [ReplyRequest requestForModel:ReplyModel.current];
-    askedAt = CACurrentMediaTime();
-    if (replyState != ReplyReady)
-        showReply([NSString stringWithFormat:@"Asking %@…",ReplyModel.current.provider],nil,ReplyWaiting);
-    [reply start:conversationWithOffers() language:speechName(source) mayPass:offers.count > 0 progress:^(NSString *text) {
-        // Stream only into an empty line. Later answers arrive whole.
-        if (turn == replyTurn && replyState != ReplyReady && !replyPassed(text) && ![suggestion isEqual:text])
-            showReply(text,nil,ReplyStreaming);
+    showReply(@"Updating…",nil,ReplyWaiting);
+    [reply start:conversationWithOffers() language:speechName(source) mayPass:!sampleReady progress:^(NSString *text) {
+        if (turn == replyTurn && !replyPassed(text)) showReply(text,nil,ReplyStreaming);
     } completion:^(NSString *answer, NSString *error) {
         if (turn == replyTurn) finishReply(answer,error,end,source,spoken);
     }];
@@ -890,9 +916,9 @@ static void askForReply(void) {
 static void startReplies(void) {
     clearReplies();
     replying = YES;
+    replyProvider = ReplyModel.current.provider.copy;
     offers = NSMutableArray.array;
     suggestion = @"Listening…";
-    replyState = ReplyWaiting;
 }
 
 static void stopReplies(void) {
@@ -930,7 +956,9 @@ static void updateReplyShortcut(void) {
 
 void copilotSettingsChanged(void) {
     updateReplyShortcut();
-    if (replying && (!ReplyModel.current.enabled || repliesHalted || sampleReady)) stopReplies();
+    // Switching providers requires a fresh start for live replies.
+    if (replying && (!ReplyModel.current.enabled || repliesHalted || sampleReady ||
+                     ![replyProvider isEqual:ReplyModel.current.provider])) stopReplies();
     else redrawReplies();
 }
 
@@ -938,17 +966,20 @@ void copilotSettingsChanged(void) {
 // speech, so half a sentence or a late comma never triggers a request.
 void gc_converse(BYTES(text),uint64_t first,bool due,bool now) {
     @autoreleasepool {
-        if (!replying || !live || finishing) return;
+        if (!replying || repliesHalted || !live || finishing) return;
         conversation = string(text,textLen);
         conversationStart = first;
-        if (!due) return;
         NSString *words = spokenKey(conversation);
-        if ([words isEqual:heardWords]) return;
+        if (due && [words isEqual:heardWords]) return;
         heardWords = words;
-        [turnTimer invalidate];
-        turnTimer = nil;
-        if (now) askForReply();
-        else turnTimer = [NSTimer scheduledTimerWithTimeInterval:.9 repeats:NO block:^(NSTimer *timer) { askForReply(); }];
+        cancelReplyTurn();
+        if (!due) {
+            showReply(@"Listening…",nil,ReplyWaiting);
+            return;
+        }
+        if (now) { askForReply(); return; }
+        showReply(@"Updating…",nil,ReplyWaiting);
+        turnTimer = [NSTimer scheduledTimerWithTimeInterval:.9 repeats:NO block:^(NSTimer *timer) { askForReply(); }];
     }
 }
 
@@ -1078,7 +1109,8 @@ static GlanceDelegate *host;
 - (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
     if (!panel.visible || panelMotion.closing || finishing) return;
     stopDrag();
-    if (!surface.docked || grabbable()) redraw(position,YES);
+    if (replying && !hasPhrase && !sampleReady) redrawReplies();
+    else if (!surface.docked || grabbable()) redraw(position,YES);
     else if (surface.notchState == NotchListening) render(nil,nil,NO,0,bilingual);
 }
 @end

@@ -26,12 +26,25 @@ static void drawReplyIcon(NSString *name, NSPoint center, NSColor *color) {
 }
 - (void)mouseEntered:(NSEvent *)event { _hover = YES; self.needsDisplay = YES; }
 - (void)mouseExited:(NSEvent *)event { _hover = NO; self.needsDisplay = YES; }
+- (CGFloat)titleWidth {
+    return 32 + ceil([self.title sizeWithAttributes:@{NSFontAttributeName:self.font}].width);
+}
 - (void)drawRect:(NSRect)dirty {
     NSPoint center = NSMakePoint(NSMidX(self.bounds),NSMidY(self.bounds));
+    if (self.title.length) {
+        NSRect pill = NSInsetRect(self.bounds,1,(NSHeight(self.bounds)-21)/2);
+        [[mint() colorWithAlphaComponent:self.highlighted ? .32 : _hover ? .22 : .13] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:10.5 yRadius:10.5] fill];
+        [mint() setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(10,center.y-3.5,7,7) xRadius:1.6 yRadius:1.6] fill];
+        [self.title drawAtPoint:NSMakePoint(22,center.y-7)
+                 withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:mint()}];
+        return;
+    }
     NSColor *accent = [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1];
-    [(_active ? mint() : [accent colorWithAlphaComponent:self.highlighted ? .4 : _hover ? .28 : .16]) setFill];
+    [[accent colorWithAlphaComponent:self.highlighted ? .4 : _hover ? .28 : .16] setFill];
     [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x-11,center.y-11,22,22)] fill];
-    drawReplyIcon(@"arrowshape.turn.up.left.fill",center,_active ? NSColor.blackColor : accent);
+    drawReplyIcon(@"arrowshape.turn.up.left.fill",center,accent);
 }
 @end
 
@@ -44,12 +57,9 @@ static NSPasteboard *replyTestBoard;
 @property NSTimer *feedback;
 @end
 
-@implementation ReplyRow {
-    BOOL _spoken;
-}
+@implementation ReplyRow
 - (instancetype)initSpoken:(BOOL)spoken {
     if (!(self = [super initWithFrame:NSZeroRect])) return nil;
-    _spoken = spoken;
     self.bordered = NO;
     self.title = @"";
     self.target = self;
@@ -106,24 +116,29 @@ static NSPasteboard *replyTestBoard;
     if (self.enabled && (_hover || _feedback)) {
         [[mint() colorWithAlphaComponent:self.highlighted ? .18 : .085] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:7 yRadius:7] fill];
-        if (!_feedback) drawReplyIcon(@"doc.on.doc",NSMakePoint(NSWidth(self.bounds)-15,NSMidY(self.bounds)),mint());
+        drawReplyIcon(_feedback ? @"checkmark" : @"doc.on.doc",
+                      NSMakePoint(NSWidth(self.bounds)-14,NSMidY(self.bounds)),mint());
     }
-    NSPoint leading = NSMakePoint(10,self.flipped ? 13 : NSHeight(self.bounds)-13);
-    if (_feedback) drawReplyIcon(@"checkmark",leading,mint());
-    else if (_spoken) drawReplyIcon(@"arrowshape.turn.up.left.fill",leading,_label.textColor);
 }
 @end
 
 @implementation ReplyLine {
     ReplyRow *_answer, *_translation;
+    NSTextField *_status;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    _status = [NSTextField labelWithString:@""];
+    _status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    _status.textColor = mint();
+    _stop = [ReplyButton buttonWithTitle:@"Stop" target:nil action:nil];
+    _stop.bordered = NO;
+    _stop.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+    _stop.accessibilityLabel = @"Stop live replies";
     _answer = [[ReplyRow alloc] initSpoken:YES];
     _translation = [[ReplyRow alloc] initSpoken:NO];
     _translation.label.textColor = NSColor.lightGrayColor;
-    [self addSubview:_answer];
-    [self addSubview:_translation];
+    for (NSView *view in @[_status,_stop,_answer,_translation]) [self addSubview:view];
     return self;
 }
 - (void)clear {
@@ -132,26 +147,31 @@ static NSPasteboard *replyTestBoard;
     [_translation show:nil action:nil];
 }
 - (CGFloat)show:(NSString *)answer translation:(NSString *)translation state:(ReplyState)state
-          width:(CGFloat)width minimum:(CGFloat)minimum {
-    _answer.label.textColor = state == ReplyWaiting || state == ReplyFailed ? NSColor.lightGrayColor : mint();
+         status:(NSString *)status width:(CGFloat)width minimum:(CGFloat)minimum {
+    _status.stringValue = status;
+    _answer.label.textColor = state == ReplyReady ? mint() : NSColor.lightGrayColor;
     [_answer show:answer action:state == ReplyReady ? @"Copy reply" : nil];
     [_translation show:translation action:state == ReplyReady ? @"Copy translation" : nil];
+    // Anchor the header and the first line. Only the bottom edge can grow.
     CGFloat y = 8;
     for (ReplyRow *row in @[_translation,_answer]) {
         if (row.hidden) continue;
-        CGFloat h = ceil([row.label.cell cellSizeForBounds:NSMakeRect(0,0,width-52,CGFLOAT_MAX)].height);
-        row.frame = NSMakeRect(0,y,width,h+6);
-        row.label.frame = NSMakeRect(24,3,width-52,h);
-        y += h+6;
+        CGFloat h = ceil([row.label.cell cellSizeForBounds:NSMakeRect(0,0,width-30,CGFLOAT_MAX)].height);
+        row.frame = NSMakeRect(0,y,width,h+5);
+        row.label.frame = NSMakeRect(0,3,width-30,h);
+        y += h+5;
     }
-    // Keep a shorter reply at the top of the space an earlier one needed.
-    CGFloat height = MAX(minimum,y+8);
+    CGFloat height = MAX(minimum,y+34);
     for (ReplyRow *row in @[_translation,_answer])
-        if (!row.hidden) [row setFrameOrigin:NSMakePoint(0,NSMinY(row.frame)+height-y-8)];
+        if (!row.hidden) [row setFrameOrigin:NSMakePoint(0,NSMinY(row.frame)+height-y-34)];
+    CGFloat w = _stop.titleWidth;
+    _stop.frame = NSMakeRect(width-w,height-34,w,30);
+    _status.frame = NSMakeRect(0,height-27,width-w-6,16);
     self.needsDisplay = YES;
     return height;
 }
 - (void)drawRect:(NSRect)dirty {
+    if (_answer.hidden) return;
     [[NSColor colorWithWhite:1 alpha:.16] setFill];
     [NSBezierPath fillRect:NSMakeRect(0,NSHeight(self.bounds)-1,NSWidth(self.bounds),1)];
 }

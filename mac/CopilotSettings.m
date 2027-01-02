@@ -258,8 +258,8 @@ static NSTextField *pickerLabel(NSView *parent, NSString *text, NSRect frame, CG
     BOOL on = _toggle.state;
     _status.stringValue = on ? @"On" : @"Off";
     _status.textColor = on ? NSColor.systemGreenColor : NSColor.labelColor;
-    _summary.stringValue = on ? @"Click the arrow in the notch or press ⌥⌘A to start and stop." :
-        @"Turn on to choose a model and get a reply arrow in the notch.";
+    _summary.stringValue = on ? @"Click the reply arrow to start. Press ⌥⌘A to start or stop in any layout." :
+        @"Turn on to choose a model and show the reply arrow.";
     _setup.hidden = !on;
     // With nothing to save, a Save button could pass for turning replies on.
     _save.hidden = !on && !ReplyModel.current.enabled;
