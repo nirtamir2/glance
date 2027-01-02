@@ -10,7 +10,7 @@
 @property NSTextView *text;
 @property NSTextField *status;
 @property NSButton *follow;
-@property NSMutableArray<NSNumber *> *offsets, *speakers;
+@property NSMutableArray<NSNumber *> *offsets;
 @property PanelMotion *motion;
 @property BOOL paused, listening, pendingScroll;
 @property CGFloat lastOrigin;
@@ -75,7 +75,6 @@
     _follow.autoresizingMask = NSViewMinXMargin;
     [content addSubview:_follow];
     _offsets = NSMutableArray.array;
-    _speakers = NSMutableArray.array;
     // Wheel, trackpad, scrollbar and keyboard navigation all move the clip view.
     _scroll.contentView.postsBoundsChangedNotifications = YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrolled:)
@@ -106,7 +105,6 @@
     _lastOrigin = 0;
     _text.string = @"";
     [_offsets removeAllObjects];
-    [_speakers removeAllObjects];
     _paused = NO;
     [self refresh];
 }
@@ -136,33 +134,22 @@
     if (_paused || index > _offsets.count) return;
     NSTextStorage *store = _text.textStorage;
     NSMutableAttributedString *pair = NSMutableAttributedString.new;
-    // Name a turn once, above its first line and on the side it starts from.
-    BOOL turn = speaker && (!index || _speakers[index-1].unsignedIntegerValue != speaker);
-    if (turn) {
-        NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
-        style.alignment = rightToLeft(original) ? NSTextAlignmentRight : NSTextAlignmentLeft;
-        style.paragraphSpacing = 3;
-        [pair appendAttributedString:[[NSAttributedString alloc] initWithString:speaker == 2 ? @"Me\n" : @"Them\n"
-            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
-                         NSForegroundColorAttributeName:NSColor.secondaryLabelColor,NSParagraphStyleAttributeName:style}]];
-    }
-    NSUInteger named = pair.length;
+    // Your side of a call has its own color. Files and copies name the turns.
+    BOOL mine = speaker == 2;
     for (NSString *line in @[original,hebrew]) {
         if (!line.length) continue;
-        BOOL secondary = pair.length > named;
+        BOOL secondary = pair.length > 0;
         NSMutableParagraphStyle *style = NSMutableParagraphStyle.new;
         style.alignment = NSTextAlignmentNatural;
         style.paragraphSpacing = secondary || !hebrew.length ? 15 : 4;
         style.lineSpacing = 2;
         NSColor *ink = secondary ? [NSColor colorWithSRGBRed:.76 green:.74 blue:1 alpha:1] : NSColor.labelColor;
+        if (mine) ink = [NSColor colorWithSRGBRed:.45 green:.88 blue:.68 alpha:secondary ? .8 : 1];
         [pair appendAttributedString:[[NSAttributedString alloc] initWithString:[line stringByAppendingString:@"\n"]
             attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:secondary ? 16 : 18 weight:NSFontWeightMedium],
                          NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style}]];
     }
-    if (index == _offsets.count) {
-        [_offsets addObject:@(store.length)];
-        [_speakers addObject:@(speaker)];
-    }
+    if (index == _offsets.count) [_offsets addObject:@(store.length)];
     NSUInteger start = _offsets[index].unsignedIntegerValue;
     NSUInteger end = index+1 < _offsets.count ? _offsets[index+1].unsignedIntegerValue : store.length;
     [store replaceCharactersInRange:NSMakeRange(start,end-start) withAttributedString:pair];

@@ -352,7 +352,7 @@ static void testReader(void) {
     updateReader(NO,31);
     NSCAssert([reader.follow.title isEqual:@"Show latest"],@"Can still catch up after stopping");
     snap(reader.window.contentView,@"build/paused.png");
-    // Name each turn once, including when a late translation replaces its row.
+    // Color tells the two sides apart, including after a late translation.
     updateReader(YES,0);
     gc_reader_reset();
     [reader setRow:0 speaker:1 original:@"Thanks for joining." translated:@"תודה שהצטרפת."];
@@ -363,13 +363,18 @@ static void testReader(void) {
     [reader setRow:1 speaker:1 original:@"Can you finish the design by Thursday?" translated:@"אפשר לסיים את העיצוב עד יום חמישי?"];
     updateReader(YES,5);
     NSString *talk = reader.text.string;
-    NSCAssert([talk hasPrefix:@"Them\nThanks for joining."] && [talk containsString:@"חמישי?\nMe\nYes, I will"] &&
-              [talk componentsSeparatedByString:@"Them\n"].count == 3 && [talk componentsSeparatedByString:@"Me\n"].count == 3,@"%@",talk);
+    NSColor *(^ink)(NSString *) = ^(NSString *words) {
+        return [reader.text.textStorage attribute:NSForegroundColorAttributeName atIndex:[talk rangeOfString:words].location effectiveRange:nil];
+    };
+    NSCAssert([talk hasPrefix:@"Thanks for joining."] && [talk containsString:@"חמישי?\nYes, I will"],@"%@",talk);
+    NSCAssert([ink(@"Thanks") isEqual:ink(@"Great.")] && [ink(@"תודה") isEqual:ink(@"אפשר")] &&
+              [ink(@"Yes,") isEqual:ink(@"בסדר")] && ![ink(@"Yes,") isEqual:ink(@"Thanks")] &&
+              ![ink(@"כן,") isEqual:ink(@"תודה")],@"Each side keeps its color");
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
     NSCAssert(NSMaxY(reader.scroll.documentVisibleRect) >= NSHeight(reader.text.bounds)-1,@"The latest line is in view");
     snap(reader.window.contentView,@"build/reader-call.png");
     gc_reader_reset();
-    NSCAssert(!reader.speakers.count && !reader.text.string.length && !reader.offsets.count && !reader.paused,@"Clearing removes reader contents");
+    NSCAssert(!reader.text.string.length && !reader.offsets.count && !reader.paused,@"Clearing removes reader contents");
     [reader.window performClose:nil];
     NSCAssert(reader.motion.closing,@"Reader exits with motion");
     settleMotion();

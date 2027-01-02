@@ -26,9 +26,10 @@ If you see no captions, check **Screen & System Audio Recording** or **Microphon
 With **System + mic**, Glance listens to your Mac’s audio and your microphone separately, so a sentence isn’t lost when you both talk at once.
 
 - The live caption shows only the other side. Your completed words go to the transcript, its copies and saved files, and suggested replies.
+- In the transcript window your words are green and the other side’s are white. Copies and saved files name each turn **Them** or **Me**, since plain text has no color.
 - **Them** is everything your Mac plays, even when several people are on the call. **Me** is everything your microphone hears, including other people in the room.
 - Both sides use the spoken language you chose. **Auto** picks English or Hebrew for each side on its own.
-- Headphones work best. Without them your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear under **Me** too, and your words can be lost if you talk over loud speakers.
+- Headphones work best. Without them your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear as yours too, and your words can be lost if you talk over loud speakers.
 
 ### Save to files
 
