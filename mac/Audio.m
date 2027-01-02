@@ -288,7 +288,7 @@ static Sound *active;
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
-            [self connect:source];
+            if (!self->connected) [self connect:source];
         });
     });
 }
@@ -353,29 +353,37 @@ static Sound *active;
 // It exists only while you dictate.
 @interface Dictation : Sound
 @property(copy) void (^ready)(void);
-@property(copy) void (^done)(NSString *text, NSString *error);
-@property NSMutableArray<NSString *> *lines;
+@property(copy) DictationUpdate update;
+@property(copy) void (^done)(NSString *error);
 @end
 static Dictation *dictation;
 
 @implementation Dictation
+// Start the mic as the model loads so a cold start doesn't clip the first
+// word. The ring is drained on the same serial worker, behind the load.
+- (void)load:(NSUInteger)language source:(AudioSource)source {
+    [super load:language source:source];
+    [self connect:source];
+}
+
 - (void)tell:(Action)action arg:(uint64_t)arg text:(NSString *)text {
     if (action == AudioReady) self.ready();
-    else if (action == Final) [self.lines addObject:text];
+    else if (action == Partial || action == Final) self.update(action == Final,arg,text);
     else if (action == Stopped || action == Failed) {
         if (dictation == self) dictation = nil;
-        self.done([self.lines componentsJoinedByString:@" "],action == Failed ? text : nil);
+        self.done(action == Failed ? text : nil);
+        self.update = nil;
         self.ready = nil;
         self.done = nil;
     }
 }
 @end
 
-void startDictation(NSUInteger language, void (^ready)(void), void (^done)(NSString *text, NSString *error)) {
+void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate update, void (^done)(NSString *error)) {
     dictation = Dictation.new;
     dictation.ready = ready;
     dictation.done = done;
-    dictation.lines = NSMutableArray.array;
+    dictation.update = update;
     [dictation begin:language source:Microphone];
 }
 

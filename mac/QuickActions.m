@@ -1,27 +1,38 @@
 #import "QuickActions.h"
 #import "Glance.h"
 #import "Languages.h"
-#import "Phrases.h"
+#import "DictationText.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <NaturalLanguage/NaturalLanguage.h>
 
 // Hot keys 1 to 3 belong to captions.
 enum { FirstQuickKey = 4, CancelKey = 9 };
-static EventHotKeyRef quickKeyRefs[2], cancelKey;
+static EventHotKeyRef quickKeyRefs[QuickActionCount], cancelKey;
+static BOOL quickHeld[QuickActionCount];
+static void cancelQuickAction(void);
 
 static NSString *quickDefault(QuickAction action) {
-    return action == TranslateSelection ? @"TranslateSelectionKeys" : @"DictateKeys";
+    return @[@"TranslateSelectionKeys",@"DictateKeys",@"DictateTranslatedKeys"][action];
 }
 
 NSString *quickActionName(QuickAction action) {
-    return action == TranslateSelection ? @"Translate selection" : @"Dictate at the caret";
+    return @[@"Translate selection",@"Dictate at the caret",@"Dictate and translate"][action];
 }
 
 // An empty dictionary means cleared. Nothing saved means the default.
 static NSDictionary *quickCombo(QuickAction action) {
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:quickDefault(action)];
     if (saved) return [saved[@"label"] isKindOfClass:NSString.class] ? saved : nil;
+    if (action == DictateTranslated) {
+        // A shortcut saved before this action existed takes precedence.
+        for (QuickAction i = 0; i < DictateTranslated; i++) {
+            NSDictionary *other = quickCombo(i);
+            if ([other[@"code"] unsignedIntValue] == kVK_ANSI_D &&
+                [other[@"modifiers"] unsignedIntValue] == (controlKey|optionKey|shiftKey)) return nil;
+        }
+        return @{@"code":@(kVK_ANSI_D), @"modifiers":@(controlKey|optionKey|shiftKey), @"label":@"⌃⌥⇧D"};
+    }
     BOOL translate = action == TranslateSelection;
     return @{@"code":@(translate ? kVK_ANSI_T : kVK_ANSI_D), @"modifiers":@(controlKey|optionKey),
              @"label":translate ? @"⌃⌥T" : @"⌃⌥D"};
@@ -42,8 +53,11 @@ static void dropKey(EventHotKeyRef *key) {
 }
 
 void listenForQuickKeys(BOOL on) {
-    for (UInt32 i = 0; i < 2; i++) {
+    // Unregistering a held key loses its release event.
+    if (!on) cancelQuickAction();
+    for (UInt32 i = 0; i < QuickActionCount; i++) {
         dropKey(&quickKeyRefs[i]);
+        quickHeld[i] = NO;
         NSDictionary *combo = on ? quickCombo((QuickAction)i) : nil;
         if (combo) registerKey([combo[@"code"] unsignedIntValue],[combo[@"modifiers"] unsignedIntValue],
                                FirstQuickKey+i,&quickKeyRefs[i]);
@@ -84,9 +98,12 @@ NSString *setQuickKeys(QuickAction action, NSEvent *event) {
     [label appendString:name];
     UInt32 code = event.keyCode;
     BOOL captions = modifiers == (optionKey|cmdKey) && (code == kVK_ANSI_G || code == kVK_ANSI_B || code == kVK_ANSI_A);
-    NSDictionary *other = quickCombo(action == TranslateSelection ? DictateAtCaret : TranslateSelection);
-    if (captions || ([other[@"code"] unsignedIntValue] == code && [other[@"modifiers"] unsignedIntValue] == modifiers))
-        return [label stringByAppendingString:@" is already used by Glance."];
+    for (QuickAction i = 0; i < QuickActionCount; i++) {
+        if (i == action) continue;
+        NSDictionary *other = quickCombo(i);
+        if (captions || ([other[@"code"] unsignedIntValue] == code && [other[@"modifiers"] unsignedIntValue] == modifiers))
+            return [label stringByAppendingString:@" is already used by Glance."];
+    }
     EventHotKeyRef trial = NULL;
     if (registerKey(code,modifiers,FirstQuickKey+(UInt32)action,&trial) != noErr)
         return [label stringByAppendingString:@" is taken. Try another shortcut."];
@@ -101,12 +118,13 @@ void clearQuickKeys(QuickAction action) {
 }
 
 void resetQuickKeys(void) {
-    for (NSUInteger i = 0; i < 2; i++) [NSUserDefaults.standardUserDefaults removeObjectForKey:quickDefault((QuickAction)i)];
+    for (NSUInteger i = 0; i < QuickActionCount; i++) [NSUserDefaults.standardUserDefaults removeObjectForKey:quickDefault((QuickAction)i)];
 }
 
 BOOL quickKeysChanged(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    return [defaults objectForKey:quickDefault(TranslateSelection)] || [defaults objectForKey:quickDefault(DictateAtCaret)];
+    for (QuickAction i = 0; i < QuickActionCount; i++) if ([defaults objectForKey:quickDefault(i)]) return YES;
+    return NO;
 }
 
 BOOL accessibilityAllowed(BOOL ask) {
@@ -119,9 +137,13 @@ BOOL accessibilityAllowed(BOOL ask) {
 typedef NS_ENUM(NSUInteger, QuickStage) { QuickIdle, QuickCopying, QuickTranslating, QuickStarting, QuickListening, QuickTranscribing, QuickPasting };
 static QuickStage stage;
 static NSUInteger attempt;
+static DictationText *utterance;
+static QuickAction dictationKey;
+static NSTimeInterval pressedAt;
 
 static void enter(QuickStage next) {
     stage = next;
+    if (next == QuickIdle) utterance = nil;
     // Esc belongs to Glance only while there is something to cancel.
     BOOL cancels = next != QuickIdle && next != QuickPasting;
     if (cancels && !cancelKey) registerKey(kVK_Escape,0,CancelKey,&cancelKey);
@@ -143,6 +165,21 @@ static void waitUntil(BOOL (^ready)(void), NSTimeInterval limit, void (^then)(BO
     else after(.02,^{ waitUntil(ready,limit-.02,then); });
 }
 
+#ifdef GLANCE_TEST
+// The overlay suite uses a private pasteboard and never sends a system key.
+static NSPasteboard *quickClipboard(void);
+static void pressWithCommand(CGKeyCode code);
+static BOOL modifiersReleased(void);
+static pid_t frontApp(void);
+#else
+static NSPasteboard *quickClipboard(void) { return NSPasteboard.generalPasteboard; }
+static pid_t frontApp(void) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
+
+static BOOL modifiersReleased(void) {
+    return !(NSEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagOption|
+                                      NSEventModifierFlagShift|NSEventModifierFlagCommand));
+}
+
 static void pressWithCommand(CGKeyCode code) {
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
     for (int down = 1; down >= 0; down--) {
@@ -155,10 +192,12 @@ static void pressWithCommand(CGKeyCode code) {
     if (source) CFRelease(source);
 }
 
+#endif
+
 // Borrow the clipboard only around a copy or a paste, never while translating.
 static NSArray<NSPasteboardItem *> *clipboardItems(void) {
     NSMutableArray *saved = NSMutableArray.array;
-    for (NSPasteboardItem *item in NSPasteboard.generalPasteboard.pasteboardItems) {
+    for (NSPasteboardItem *item in quickClipboard().pasteboardItems) {
         NSPasteboardItem *copy = NSPasteboardItem.new;
         for (NSPasteboardType type in item.types) {
             NSData *data = [item dataForType:type];
@@ -170,15 +209,13 @@ static NSArray<NSPasteboardItem *> *clipboardItems(void) {
 }
 
 static void restoreClipboard(NSArray<NSPasteboardItem *> *items) {
-    [NSPasteboard.generalPasteboard clearContents];
-    if (items.count) [NSPasteboard.generalPasteboard writeObjects:items];
+    [quickClipboard() clearContents];
+    if (items.count) [quickClipboard() writeObjects:items];
 }
 
-static pid_t frontApp(void) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }
-
 static void paste(NSString *text, pid_t app, NSString *status) {
-    NSPasteboard *board = NSPasteboard.generalPasteboard;
-    if (frontApp() != app) {
+    NSPasteboard *board = quickClipboard();
+    if (app <= 0 || frontApp() != app) {
         // Never type into an app you have switched to in the meantime.
         [board clearContents];
         [board setString:text forType:NSPasteboardTypeString];
@@ -199,11 +236,6 @@ static void paste(NSString *text, pid_t app, NSString *status) {
         if (board.changeCount == change) restoreClipboard(saved);
         leave(status);
     });
-}
-
-static BOOL modifiersReleased(void) {
-    return !(NSEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagOption|
-                                      NSEventModifierFlagShift|NSEventModifierFlagCommand));
 }
 
 // The likeliest of your spoken languages.
@@ -252,7 +284,7 @@ static void translateSentences(NSString *text, NSArray<NSValue *> *ranges, NSUIn
     NSRange range = ranges[next].rangeValue;
     [output appendString:[text substringWithRange:NSMakeRange(end,range.location-end)]];
     NSUInteger current = attempt;
-    translateReply([text substringWithRange:range],source,target,^(NSString *translation) {
+    translateSpeech([text substringWithRange:range],source,target,YES,^(NSString *translation) {
         if (current != attempt) return;
         if (!translation.length) { leave(@"Couldn’t translate this text"); return; }
         [output appendString:translation];
@@ -306,7 +338,8 @@ static void startTranslating(void) {
     // Keys still held from the shortcut would turn ⌘C into another command.
     waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
         if (current != attempt) { enter(QuickIdle); return; }
-        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        if (!released) { leave(@"Release the shortcut and try again"); return; }
+        NSPasteboard *board = quickClipboard();
         NSArray *saved = clipboardItems();
         NSInteger before = board.changeCount;
         pid_t app = frontApp();
@@ -326,35 +359,81 @@ static BOOL microphoneDenied(void) {
     return status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted;
 }
 
-static void startDictating(void) {
-    if (captionsActive()) { showStatus(@"Stop captions to dictate",NO); return; }
-    if (!LanguageChoice.current.speechReady) { showStatus(@"Speech model not ready · Open Glance to download",NO); return; }
-    if (microphoneDenied()) { showStatus(@"Allow Glance in Microphone settings",NO); return; }
-    if (needsAccessibility()) return;
+BOOL dictationTranslationReady(void) {
+    LanguageChoice *choice = LanguageChoice.current;
+    if (!choice.target.length) return NO;
+    for (NSString *source in choice.sources) {
+        if (sameLanguage(source,choice.target)) continue;
+        NSArray *route = translationRoute(source,choice.target);
+        if (!route.count) return NO;
+        for (NSString *pack in route) if (!packInstalled(pack)) return NO;
+    }
+    return YES;
+}
+
+static void previewDictation(void) {
+    if (!utterance || stage == QuickStarting || stage == QuickPasting) return;
+    NSString *hint = stage == QuickTranscribing ? @"Finishing…" : quickHeld[dictationKey] ? @"Release to paste" :
+        [NSString stringWithFormat:@"%@ to paste",quickKeys(dictationKey) ?: @"Shortcut"];
+    showDictation(utterance.words,utterance.translation,utterance.target,hint);
+}
+
+static void finishDictation(pid_t app, NSString *error) {
+    NSUInteger current = attempt;
+    enter(QuickTranscribing);
+    previewDictation();
+    [utterance finish:^(NSString *original, NSString *translated) {
+        if (current != attempt) return;
+        if (error) {
+            if (original.length) addToHistory(original,@"",NO);
+            NSString *reason = microphoneDenied() ? @"Allow Glance in Microphone settings" :
+                [error componentsSeparatedByString:@". "].firstObject;
+            leave(original.length ? @"Dictation stopped · Your words are in History" : reason);
+        } else if (!original.length) leave(@"No speech heard");
+        else if (utterance.target && !translated.length) {
+            addToHistory(original,@"",NO);
+            leave(@"Couldn’t translate · Your words are in History");
+        } else {
+            waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
+                if (current != attempt) return;
+                addToHistory(original,translated ?: @"",NO);
+                // No synthetic keystroke if the shortcut modifiers are still down.
+                paste(translated ?: original,released ? app : -1,translated ? @"Translation pasted" : @"Pasted");
+            });
+        }
+    }];
+}
+
+static void beginDictation(QuickAction action, NSTimeInterval time, NSString *target) {
     NSUInteger current = ++attempt;
+    pid_t app = frontApp();
+    pressedAt = time;
+    dictationKey = action;
+    utterance = [[DictationText alloc] initWithTarget:target];
+    utterance.changed = ^{ previewDictation(); };
     enter(QuickStarting);
     showStatus(@"Starting…",YES);
     startDictation([speechCodes() indexOfObject:LanguageChoice.current.source],^{
         if (current != attempt) return;
         enter(QuickListening);
-        showStatus([NSString stringWithFormat:@"Listening · %@ to paste",quickKeys(DictateAtCaret) ?: @"Shortcut"],YES);
-    },^(NSString *speech, NSString *error) {
-        if (current != attempt) return;
-        // Captions show one phrase at a time. Dictation joins them again.
-        NSString *text = [captionPhrases(speech) stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-        if (text.length) addToHistory(text,@"",NO);
-        if (error) {
-            NSString *reason = microphoneDenied() ? @"Allow Glance in Microphone settings" :
-                [error componentsSeparatedByString:@". "].firstObject;
-            leave(text.length ? @"Microphone stopped · Your words are in History" : reason);
-        } else if (!text.length) leave(@"No speech heard");
-        else {
-            pid_t app = frontApp();
-            waitUntil(^{ return modifiersReleased(); },1,^(BOOL released) {
-                if (current == attempt) paste(text,app,@"Pasted");
-            });
-        }
+        previewDictation();
+    },^(BOOL final, NSUInteger language, NSString *text) {
+        if (current == attempt) [utterance receive:text source:speechCodes()[language] final:final];
+    },^(NSString *error) {
+        if (current == attempt) finishDictation(app,error);
     });
+}
+
+static void startDictating(QuickAction action, NSTimeInterval time) {
+    if (captionsActive()) { showStatus(@"Stop captions to dictate",NO); return; }
+    if (!LanguageChoice.current.speechReady) { showStatus(@"Open Languages to download speech",NO); return; }
+    if (action == DictateTranslated && !dictationTranslationReady()) {
+        showStatus(@"Open Translation to download the language pack",NO);
+        return;
+    }
+    if (microphoneDenied()) { showStatus(@"Allow Glance in Microphone settings",NO); return; }
+    if (needsAccessibility()) return;
+    beginDictation(action,time,action == DictateTranslated ? LanguageChoice.current.target : nil);
 }
 
 static void cancelQuickAction(void) {
@@ -367,15 +446,30 @@ static void cancelQuickAction(void) {
     else enter(QuickIdle);
 }
 
-void pressedQuickKey(uint32_t identifier) {
-    if (identifier == CancelKey) cancelQuickAction();
-    else if (identifier == FirstQuickKey+TranslateSelection) {
-        if (stage == QuickIdle) startTranslating();
-    } else if (stage == QuickIdle) startDictating();
-    else if (stage == QuickStarting) cancelQuickAction();
+void handleQuickKey(uint32_t identifier, BOOL down, NSTimeInterval time) {
+    if (identifier == CancelKey) {
+        if (down) cancelQuickAction();
+        return;
+    }
+    QuickAction action = identifier - FirstQuickKey;
+    if (action >= QuickActionCount || quickHeld[action] == down) return;
+    quickHeld[action] = down;
+    if (stage == QuickIdle) {
+        if (!down) return;
+        if (action == TranslateSelection) startTranslating();
+        else startDictating(action,time);
+        return;
+    }
+    if (!utterance || action != dictationKey) return;
+    // Like Pause reading, a tap latches and a hold lasts until key-up.
+    if (!down && time - pressedAt < .35) {
+        previewDictation();
+        return;
+    }
+    if (stage == QuickStarting) cancelQuickAction();
     else if (stage == QuickListening) {
         enter(QuickTranscribing);
-        showStatus(@"Transcribing…",YES);
+        previewDictation();
         stopDictation(YES);
     }
 }

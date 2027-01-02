@@ -631,7 +631,7 @@ static NSString *placementName(NSUInteger place) { return @[@"Notch",@"Bottom",@
 
 - (void)refreshShortcuts {
     NSMutableArray *keys = NSMutableArray.array;
-    for (QuickAction action=TranslateSelection; action<=DictateAtCaret; action++) if (quickKeys(action)) [keys addObject:quickKeys(action)];
+    for (QuickAction action=TranslateSelection; action<QuickActionCount; action++) if (quickKeys(action)) [keys addObject:quickKeys(action)];
     _shortcutRow.value = [keys componentsJoinedByString:@"  "];
 }
 - (void)openShortcuts:(id)sender {

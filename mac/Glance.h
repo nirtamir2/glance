@@ -17,7 +17,7 @@ static inline NSString *sourceName(AudioSource source) {
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
 void gc_stop(void);
-void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *));
+void translateSpeech(NSString *text, NSString *source, NSString *target, BOOL final, void (^done)(NSString *));
 void gc_start(uint64_t lang, uint64_t source);
 BOOL speechReady(void);
 void showWelcome(void);

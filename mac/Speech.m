@@ -72,10 +72,10 @@ void gc_prepare_translation(void) {
     dispatch_async(translationQueue(), ^{ @autoreleasepool { prepareRoute(packs); } });
 }
 
-// Translate the completed reply without altering the caption queue's latest draft token.
-void translateReply(NSString *text, NSString *source, NSString *target, void (^done)(NSString *)) {
+// Translate a reply or quick action without altering the caption queue's latest draft token.
+void translateSpeech(NSString *text, NSString *source, NSString *target, BOOL final, void (^done)(NSString *)) {
     dispatch_async(translationQueue(), ^{
-        NSString *translation = translateText(text,source,target,true);
+        NSString *translation = translateText(text,source,target,final);
         dispatch_async(dispatch_get_main_queue(), ^{ done(translation); });
     });
 }

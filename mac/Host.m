@@ -418,46 +418,110 @@ BOOL captionsActive(void) { return live || starting || finishing; }
 
 // Quick actions report beside the captions, never through them. The panel is
 // created on first use and grows out of the notch or the open captions.
-void showStatus(NSString *text, BOOL busy) {
-    static NSPanel *status;
-    static NSTextField *words;
-    static NSTimer *expiry;
-    if (!status) {
-        status = overlay(NSPanel.class,NSStatusWindowLevel + 1);
-        NSView *tile = NSView.new;
-        tile.wantsLayer = YES;
-        tile.layer.backgroundColor = NSColor.blackColor.CGColor;
-        tile.layer.cornerRadius = 12;
-        tile.layer.cornerCurve = kCACornerCurveContinuous;
-        tile.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-        words = [NSTextField labelWithString:@""];
-        words.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
-        words.alignment = NSTextAlignmentCenter;
-        words.lineBreakMode = NSLineBreakByTruncatingTail;
-        [tile addSubview:words];
-        status.contentView = tile;
+static NSPanel *quickPanel;
+static NSTimer *quickExpiry;
+static NSTextField *quickStatus, *quickHint, *spokenPreview, *translatedPreview;
+static NSImageView *quickMic;
+static CaptionStream *spokenStream, *translatedStream;
+
+static void prepareQuickPanel(void) {
+    [quickExpiry invalidate];
+    quickExpiry = nil;
+    if (quickPanel) return;
+    quickPanel = overlay(NSPanel.class,NSStatusWindowLevel + 1);
+    NSView *tile = NSView.new;
+    tile.wantsLayer = YES;
+    tile.layer.backgroundColor = NSColor.blackColor.CGColor;
+    tile.layer.cornerRadius = 16;
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    tile.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    quickPanel.contentView = tile;
+    quickMic = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:nil]];
+    quickMic.contentTintColor = [NSColor colorWithSRGBRed:.77 green:.75 blue:1 alpha:1];
+    [tile addSubview:quickMic];
+    quickStatus = [NSTextField labelWithString:@""];
+    quickStatus.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    quickHint = [NSTextField labelWithString:@""];
+    quickHint.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    quickHint.textColor = [NSColor colorWithWhite:.72 alpha:1];
+    quickHint.alignment = NSTextAlignmentRight;
+    spokenPreview = [NSTextField labelWithString:@""];
+    spokenPreview.font = [NSFont systemFontOfSize:17 weight:NSFontWeightMedium];
+    spokenPreview.textColor = NSColor.whiteColor;
+    translatedPreview = [NSTextField labelWithString:@""];
+    translatedPreview.font = spokenPreview.font;
+    translatedPreview.textColor = [NSColor colorWithSRGBRed:.47 green:.9 blue:.72 alpha:1];
+    for (NSTextField *field in @[quickStatus,quickHint,spokenPreview,translatedPreview]) {
+        field.lineBreakMode = field == spokenPreview || field == translatedPreview ?
+            NSLineBreakByTruncatingHead : NSLineBreakByTruncatingTail;
+        [tile addSubview:field];
     }
-    [expiry invalidate];
-    expiry = nil;
-    words.stringValue = text;
-    words.textColor = busy ? [NSColor colorWithSRGBRed:.74 green:.71 blue:1 alpha:1] : NSColor.whiteColor;
+    spokenStream = [[CaptionStream alloc] initWithField:spokenPreview translation:NO];
+    translatedStream = [[CaptionStream alloc] initWithField:translatedPreview translation:YES];
+}
+
+static CGFloat sizeQuickPanel(CGFloat width, CGFloat height) {
     NSScreen *display = dockScreen();
-    const CGFloat line = 30;
     CGFloat camera = display.safeAreaInsets.top, top = dockSpot(display).y;
-    CGFloat width = MIN(MAX(220,ceil(words.intrinsicContentSize.width)+40),NSWidth(display.frame)-32);
+    width = MIN(width,NSWidth(display.frame)-32);
     if (panel.visible && surface.docked && !panelMotion.closing) {
-        // Sit below the captions, or below their listening strip.
         if (surface.notchState == NotchExpanded) top = NSMinY(onScreen(surface.canvas))+notchBleed;
         camera = 0;
     } else if (!camera) top += headerHeight(display);
     else width = MAX(width,NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea)+24);
-    [status setFrame:NSMakeRect(round(NSMidX(display.frame)-width/2),top-line,width,line+camera) display:YES];
-    words.frame = NSMakeRect(16,8,width-32,16);
-    [status orderFrontRegardless];
-    if (!busy) expiry = [NSTimer scheduledTimerWithTimeInterval:text.length > 30 ? 4 : 2 repeats:NO block:^(NSTimer *timer) {
-        expiry = nil;
-        [status orderOut:nil];
+    NSRect frame = NSMakeRect(round(NSMidX(display.frame)-width/2),top-height,width,height+camera);
+    if (!NSEqualRects(frame,quickPanel.frame)) [quickPanel setFrame:frame display:NO];
+    return width;
+}
+
+void showStatus(NSString *text, BOOL busy) {
+    prepareQuickPanel();
+    [spokenStream reset];
+    [translatedStream reset];
+    spokenPreview.stringValue = translatedPreview.stringValue = @"";
+    quickHint.hidden = quickMic.hidden = spokenPreview.hidden = translatedPreview.hidden = YES;
+    quickStatus.stringValue = text;
+    quickStatus.alignment = NSTextAlignmentCenter;
+    quickStatus.textColor = busy ? quickMic.contentTintColor : NSColor.whiteColor;
+    CGFloat width = sizeQuickPanel(MAX(220,ceil(quickStatus.intrinsicContentSize.width)+40),30);
+    quickStatus.frame = NSMakeRect(16,8,width-32,16);
+    [quickPanel orderFrontRegardless];
+    if (!busy) quickExpiry = [NSTimer scheduledTimerWithTimeInterval:text.length > 30 ? 4 : 2 repeats:NO block:^(NSTimer *timer) {
+        quickExpiry = nil;
+        [quickPanel orderOut:nil];
     }];
+}
+
+static void updatePreview(NSTextField *field, CaptionStream *stream, NSString *text) {
+    if ([field.stringValue isEqual:text]) return;
+    BOOL rtl = rightToLeft(text);
+    field.baseWritingDirection = rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+    field.alignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    field.stringValue = text;
+    [stream updateAnimated:YES];
+}
+
+// A fixed row per language keeps the newest words in view without resizing on
+// every partial. Only the final text is ever sent to the destination app.
+void showDictation(NSString *words, NSString *translated, NSString *target, NSString *hint) {
+    prepareQuickPanel();
+    CGFloat height = target ? 96 : 70;
+    CGFloat width = sizeQuickPanel(captionWidth,height);
+    quickHint.hidden = quickMic.hidden = spokenPreview.hidden = NO;
+    translatedPreview.hidden = !target;
+    quickMic.frame = NSMakeRect(16,height-26,18,18);
+    quickStatus.textColor = quickMic.contentTintColor;
+    quickStatus.alignment = NSTextAlignmentLeft;
+    quickStatus.stringValue = target ? [@"Dictate → " stringByAppendingString:targetNames()[target]] : @"Dictation";
+    quickHint.stringValue = [hint stringByAppendingString:@"  ·  Esc to cancel"];
+    CGFloat hintWidth = MIN(ceil(quickHint.intrinsicContentSize.width)+4,width*.56);
+    quickStatus.frame = NSMakeRect(38,height-25,width-hintWidth-60,16);
+    quickHint.frame = NSMakeRect(width-16-hintWidth,height-25,hintWidth,16);
+    spokenPreview.frame = NSMakeRect(16,height-56,width-32,23);
+    translatedPreview.frame = NSMakeRect(16,14,width-32,23);
+    updatePreview(spokenPreview,spokenStream,words.length ? words : @"Listening…");
+    updatePreview(translatedPreview,translatedStream,target && words.length ? translated ?: @"" : @"");
+    if (!quickPanel.visible) [quickPanel orderFrontRegardless];
 }
 
 // Saved by the bottom left corner without replies, which grow downwards.
@@ -872,7 +936,7 @@ static void offerReply(NSString *answer, NSUInteger end, NSString *source) {
     NSString *target = LanguageChoice.current.target;
     if (!bilingual || sameLanguage(source,target) || !targetNames()[target]) return;
     NSUInteger turn = replyTurn;
-    translateReply(answer,source,target,^(NSString *text) {
+    translateSpeech(answer,source,target,YES,^(NSString *text) {
         if (turn == replyTurn && text.length) showReply(answer,text,ReplyReady);
     });
 }
@@ -1069,7 +1133,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
     if (key.id > 3) {
-        if (down) pressedQuickKey(key.id);
+        handleQuickKey(key.id,down,GetEventTime(event));
         return noErr;
     }
     handlingShortcut = YES;

@@ -16,6 +16,7 @@
 #import "Vocabulary.m"
 #import "LanguagePages.m"
 #import "SettingsPage.m"
+#import "DictationText.m"
 #import "QuickActions.m"
 #import "History.m"
 #import "Welcome.m"

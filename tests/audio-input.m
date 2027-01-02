@@ -116,29 +116,35 @@ static void testStartup(void) {
 }
 
 @interface TestDictation : Dictation
+@property NSUInteger connections;
 @end
 @implementation TestDictation
 - (void)requestMicrophoneAccess:(void (^)(BOOL))reply { reply(YES); }
-- (NSString *)connectMicrophone { return nil; }
+- (NSString *)connectMicrophone { self.connections++; return nil; }
 @end
 
 static void testDictation(void) {
     __block BOOL ready = NO;
     __block NSString *heard = nil;
     TestDictation *sound = TestDictation.new;
-    sound.lines = NSMutableArray.array;
+    NSMutableArray *updates = NSMutableArray.array;
     sound.ready = ^{ ready = YES; };
-    sound.done = ^(NSString *text, NSString *error) { heard = error ?: text; };
+    sound.update = ^(BOOL final, NSUInteger language, NSString *text) {
+        [updates addObject:@[@(final),@(language),text]];
+    };
+    sound.done = ^(NSString *error) { heard = error ?: @"done"; };
     [sound begin:0 source:Microphone];
     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:2];
     while (!ready && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     NSCAssert(ready,@"Dictation starts");
     [sound tell:Partial arg:0 text:@"Draft"];
     [sound tell:Final arg:0 text:@"First."];
-    [sound tell:Final arg:0 text:@"Second."];
+    [sound tell:Final arg:1 text:@"Second."];
     [sound end:nil];
     while (!heard && limit.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
-    NSCAssert([heard isEqual:@"First. Second."] && !event,@"Dictation returns final words and never reaches captions");
+    NSCAssert([heard isEqual:@"done"] && sound.connections == 1 && !event && !sound.update,@"Dictation stays separate from captions");
+    NSCAssert([updates isEqual:(@[@[@NO,@0,@"Draft"],@[@YES,@0,@"First."],@[@YES,@1,@"Second."]])],
+              @"Preserve draft, final and language for every turn");
 }
 
 @interface Recognizer ()

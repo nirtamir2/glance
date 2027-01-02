@@ -32,11 +32,11 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
 }
 
 - (void)loadView {
-    [self makeView:430 title:@"Shortcuts" back:self action:@selector(back:)];
+    [self makeView:490 title:@"Shortcuts" back:self action:@selector(back:)];
     _recording = -1;
     NSMutableArray *keys = NSMutableArray.array;
-    for (NSUInteger i = 0; i < 2; i++) {
-        CGFloat y = 352-34*(CGFloat)i;
+    for (NSUInteger i = 0; i < QuickActionCount; i++) {
+        CGFloat y = 412-34*(CGFloat)i;
         [self label:quickActionName((QuickAction)i) y:y];
         MenuAction *key = [self button:@"" symbol:@"keyboard" frame:NSMakeRect(216,y-6,120,30) action:Language];
         key.filled = key.centered = YES;
@@ -44,6 +44,7 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
         [keys addObject:key];
     }
     _keys = keys;
+    [self text:@"Hold to dictate, or tap to start and tap again to paste." frame:NSMakeRect(17,315,324,18) size:12 color:0xadadba];
     [self row:@"Start or stop captions" y:286 state:@"⌥⌘G"];
     [self row:@"Pause reading" y:262 state:@"⌥⌘B"];
     [self row:@"Suggest replies" y:238 state:@"⌥⌘A"];
@@ -90,13 +91,10 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
     _speech.stringValue = [@"Speech · " stringByAppendingString:choice.summary];
     _translation.stringValue = [@"Translation · " stringByAppendingString:targetNames()[choice.target] ?: @""];
     [self show:choice.speechReady ? @"Ready" : @"Not downloaded" good:choice.speechReady in:_speechState];
-    // The selection can still use a downloaded pair while captions don't.
-    BOOL ready = YES;
-    for (NSString *source in choice.sources)
-        for (NSString *pack in translationRoute(source,choice.target)) if (!packInstalled(pack)) ready = NO;
-    [self show:!ready ? @"Not downloaded" : choice.enabled ? @"Ready" : @"Ready · Captions off"
-          good:ready in:_translationState];
-    if (!ready && !choice.enabled) _translationState.stringValue = @"Off";
+    // Quick actions can use downloaded packs with caption translation off.
+    BOOL ready = dictationTranslationReady();
+    [self show:ready ? @"Ready" : @"Not downloaded" good:ready in:_translationState];
+    _translation.toolTip = @"Choose the output language for dictation and selected text in Translation.";
 
     AVAuthorizationStatus microphone = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     BOOL allowed = microphone == AVAuthorizationStatusAuthorized, trusted = accessibilityAllowed(NO);
@@ -113,6 +111,8 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
 - (void)refreshKeys {
     // The help needs the whole line while you type.
     _reset.hidden = _recording >= 0 || !quickKeysChanged();
+    _note.stringValue = _reset.hidden ? _note.stringValue : @"Click to change keys.";
+    _note.frame = NSMakeRect(17,207,_reset.hidden ? 320 : 172,18);
     for (MenuAction *key in _keys) {
         QuickAction action = [_keys indexOfObject:key];
         NSString *keys = quickKeys(action);
@@ -156,7 +156,7 @@ static NSString *const shortcutHelp = @"Click a shortcut to change it.";
     BOOL again = action == _recording;
     [self stopRecording];
     _note.stringValue = shortcutHelp;
-    if (again) return;
+    if (again) { [self refreshKeys]; return; }
     _recording = action;
     _note.stringValue = @"Esc keeps the current keys. Delete removes them.";
     listenForQuickKeys(NO);

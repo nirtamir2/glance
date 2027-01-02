@@ -94,16 +94,21 @@ To read at your own pace, open **Transcript** and scroll up or choose **Pause sc
 
 ### Translate a selection and dictate
 
-These two shortcuts work in other apps, whether or not the Glance menu is open.
+Stop captions before dictating. Open **Languages** to choose and download the languages you speak. In any app, put the cursor where you want the text.
 
-- **⌃⌥T** replaces the selected text with its translation into the language you picked under **Translation**. Glance detects the language of the selection and uses one of your spoken languages when a short text is unclear. The language pack has to be downloaded, but **Translate captions** can be off. You can select up to 5,000 characters.
-- **⌃⌥D** starts dictation in any of your spoken languages. Wait for **Listening**, speak, then press it again to type your words at the caret. Stop captions first, since both use the speech model.
+- Hold **⌃⌥D** to dictate in the language you speak.
+- Hold **⌃⌥⇧D** to dictate and paste a translation. Choose the output language under **Translation** and download its packs first. For example, pick Hebrew in **Languages** and English in **Translation** to speak Hebrew and type English. Once the packs are installed, you can turn **Translate captions** off. Glance leaves phrases already in the output language unchanged.
+- Press **⌃⌥T** to replace selected text with its translation. Glance detects the language of the selection and uses one of your spoken languages when a short text is unclear. Select up to 5,000 characters. This shortcut also works during captions if the required models are available.
 
-A status appears at the notch while Glance works. Press **Esc** to cancel without pasting. If you switch to another app before the text is ready, Glance leaves it on the clipboard instead of typing it there.
+Wait for **Listening**, then speak. The notch previews the current phrase and, when requested, its translation. Release the keys to paste the full result once. To keep dictating without holding the keys, tap either dictation shortcut to start and tap it again to finish. **Esc** cancels before pasting. If you switch apps, Glance puts the result on the clipboard for you to paste. It never presses Send.
 
-macOS asks for **Accessibility** the first time you use either shortcut, because Glance copies the selection and pastes the result for you. Dictation also needs the **Microphone**. Glance borrows the clipboard for a moment and then puts back what was on it. Results are plain text, so formatting in the selection is lost.
+[Watch Hebrew dictation become an English message](docs/translated-dictation.gif) in a test field with synthesized speech.
 
-Open **Shortcuts** in the menu bar to change, remove or restore these two shortcuts and to check permissions and models. VoiceOver uses ⌃⌥ for its own commands, so choose other keys if you use it.
+Drafts can change. Check names, dates and numbers before sending. **Transcripts → History** keeps the original alongside the final translation. If translation fails, Glance leaves the original there and pastes nothing.
+
+macOS asks for **Accessibility** the first time you use a shortcut to copy or paste. Dictation also needs the **Microphone**. Glance temporarily borrows the clipboard for insertion and restores it unless you copied something else. Results are plain text, so formatting in the selection is lost.
+
+Open [**Shortcuts**](docs/shortcuts.png) in the menu bar to check permissions and models, change the keys, remove a shortcut or restore the defaults. VoiceOver uses ⌃⌥ for its own commands, so choose other keys if you use it.
 
 **History**, under **Transcripts**, lists up to 200 recent translations, dictated texts and translated captions. It stays in memory until you choose **Clear** there or quit. Clearing the transcript also removes its captions from History.
 
@@ -148,11 +153,11 @@ The first build downloads pinned engine sources and model snapshots, checks mode
 
 ## How it works
 
-[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). [Saved transcripts](mac/Saving.m) are append-only files. [Quick actions](mac/QuickActions.m) translate a selection and dictate with the same engines, loaded on first use. The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
+[Blood](src) owns the session, draft stability, translation scheduling, event handling and transcript export. [AppKit](mac/Host.m) draws the overlay, [menu controls](mac/Controls.m) and [transcript reader](mac/Transcript.m). [Saved transcripts](mac/Saving.m) are append-only files. [Quick actions](mac/QuickActions.m) translate a selection and dictate with the same engines, loaded on first use. [Dictation](mac/DictationText.m) translates each completed phrase in order and skips superseded drafts. The [audio engine](mac/Audio.m) uses a Core Audio process tap for Mac sound and an AVAudioEngine input tap for the microphone. Each has a bounded ring buffer. A worker resamples the selected inputs to 16 kHz mono and mixes them when both are active. [TinyASR and TinyLID](mac/Speech.m) handle streaming recognition and optional language detection. [SentencePiece and CTranslate2](mac/Translate.cc) run the selected OPUS-MT models on a separate queue.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-audio` to check mixing with synthetic inputs and `make test-saving` to check transcript files in a temporary folder. Run `make test-overlay` in a graphical macOS session to check the menu, transcript reader and caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+Run `make test-audio` to check mixing with synthetic inputs and `make test-saving` to check transcript files in a temporary folder. Run `make test-overlay` in a graphical macOS session to check the menu, transcript reader and caption placement and render example panels into `build/`. It also tests hold and tap dictation with simulated speech events, a private clipboard and no system keystrokes. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## Mac releases
 

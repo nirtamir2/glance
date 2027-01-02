@@ -1,9 +1,9 @@
 #import <AppKit/AppKit.h>
 
 // Translate the selection or dictate at the caret of the app in front. Nothing
-// is loaded, asked for or timed until one of the two shortcuts is pressed.
+// is loaded, asked for or timed until one of the shortcuts is pressed.
 // Main thread only.
-typedef NS_ENUM(NSUInteger, QuickAction) { TranslateSelection, DictateAtCaret };
+typedef NS_ENUM(NSUInteger, QuickAction) { TranslateSelection, DictateAtCaret, DictateTranslated, QuickActionCount };
 
 NSString *quickActionName(QuickAction action);
 // Registered at launch and rebindable. The keys are nil when cleared.
@@ -15,17 +15,20 @@ void resetQuickKeys(void);
 BOOL quickKeysChanged(void);
 // Suspended while a new shortcut is typed, so the current one can be pressed.
 void listenForQuickKeys(BOOL on);
-void pressedQuickKey(uint32_t identifier);
+void handleQuickKey(uint32_t identifier, BOOL down, NSTimeInterval time);
 
+BOOL dictationTranslationReady(void);
 BOOL accessibilityAllowed(BOOL ask);
 
 // Implemented by the overlay. A busy status stays until the next one.
 void showStatus(NSString *text, BOOL busy);
+void showDictation(NSString *words, NSString *translation, NSString *target, NSString *hint);
 BOOL captionsActive(void);
 
 // Microphone text for dictation, implemented next to the caption audio. The
 // speech model and microphone are released before done is called.
-void startDictation(NSUInteger language, void (^ready)(void), void (^done)(NSString *text, NSString *error));
+typedef void (^DictationUpdate)(BOOL final, NSUInteger language, NSString *text);
+void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate update, void (^done)(NSString *error));
 void stopDictation(BOOL keep);
 
 // Source lines and translations from this session, in memory only.

@@ -1,7 +1,30 @@
 // Included by overlay.m. Nothing here copies, pastes or opens the microphone.
 static BOOL dictating;
-void startDictation(NSUInteger language, void (^ready)(void), void (^done)(NSString *text, NSString *error)) { dictating = YES; }
+static void (^micReady)(void);
+static DictationUpdate micUpdate;
+static void (^micDone)(NSString *);
+static NSString *inserted;
+static NSUInteger inserts;
+void startDictation(NSUInteger language, void (^ready)(void), DictationUpdate update, void (^done)(NSString *)) {
+    dictating = YES;
+    micReady = ready;
+    micUpdate = update;
+    micDone = done;
+}
 void stopDictation(BOOL keep) { dictating = NO; }
+static BOOL modifiersReleased(void) { return YES; }
+static pid_t testFrontApp = 100;
+static pid_t frontApp(void) { return testFrontApp; }
+static NSPasteboard *quickClipboard(void) {
+    static NSPasteboard *board;
+    if (!board) board = [NSPasteboard pasteboardWithUniqueName];
+    return board;
+}
+static void pressWithCommand(CGKeyCode code) {
+    NSCAssert(code == kVK_ANSI_V,@"Only a paste expected");
+    inserted = [quickClipboard() stringForType:NSPasteboardTypeString];
+    inserts++;
+}
 
 static NSEvent *typedKey(unsigned short code, NSString *character, NSEventModifierFlags flags) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0
@@ -12,6 +35,12 @@ static void testQuickKeys(void) {
     const NSEventModifierFlags both = NSEventModifierFlagControl|NSEventModifierFlagOption;
     resetQuickKeys();
     NSCAssert([quickKeys(TranslateSelection) isEqual:@"⌃⌥T"] && [quickKeys(DictateAtCaret) isEqual:@"⌃⌥D"],@"Defaults");
+    NSCAssert([quickKeys(DictateTranslated) isEqual:@"⌃⌥⇧D"],@"Separate translated dictation");
+    NSCAssert(setQuickKeys(DictateAtCaret,typedKey(kVK_ANSI_D,@"d",both|NSEventModifierFlagShift)),@"Reserve translated shortcut");
+    NSCAssert(setQuickKeys(DictateTranslated,typedKey(kVK_ANSI_T,@"t",both)),@"Reserve selection shortcut");
+    clearQuickKeys(DictateTranslated);
+    NSCAssert(!quickKeys(DictateTranslated) && quickKeysChanged(),@"Remove translated shortcut independently");
+    resetQuickKeys();
     NSCAssert(setQuickKeys(TranslateSelection,typedKey(kVK_ANSI_C,@"c",NSEventModifierFlagCommand)),@"Leave ⌘C alone");
     NSCAssert(setQuickKeys(TranslateSelection,typedKey(kVK_ANSI_G,@"g",NSEventModifierFlagOption|NSEventModifierFlagCommand)),@"Captions keep ⌥⌘G");
     NSCAssert(setQuickKeys(TranslateSelection,typedKey(kVK_ANSI_D,@"d",both)),@"One action for each shortcut");
@@ -53,6 +82,103 @@ static void testHistory(void) {
     [historyReader.window close];
 }
 
+static void testDictationKeys(void) {
+    uint32_t plain = FirstQuickKey+DictateAtCaret, translated = FirstQuickKey+DictateTranslated;
+    [quickClipboard() setString:@"Before" forType:NSPasteboardTypeString];
+    quickHeld[DictateAtCaret] = YES;
+    beginDictation(DictateAtCaret,1,nil);
+    handleQuickKey(plain,NO,1.1);
+    micReady();
+    NSCAssert(stage == QuickListening && [quickHint.stringValue containsString:@"⌃⌥D"],@"Tap during startup latches");
+    micUpdate(NO,0,@"Draft");
+    NSCAssert([spokenPreview.stringValue isEqual:@"Draft"] && !history.count && !inserts,@"Draft stays in the notch");
+    micUpdate(YES,0,@"One.");
+    handleQuickKey(plain,YES,2);
+    handleQuickKey(plain,NO,2.1);
+    NSCAssert(!dictating && stage == QuickTranscribing,@"Second tap ends dictation");
+    micUpdate(YES,0,@"Two.");
+    micDone(nil);
+    NSCAssert([inserted isEqual:@"One. Two."] && history.count == 1 && inserts == 1,@"Flush before inserting once");
+    settleMotion();
+    NSCAssert([@"Before" isEqual:[quickClipboard() stringForType:NSPasteboardTypeString]],@"Original clipboard restored");
+
+    quickHeld[DictateTranslated] = YES;
+    beginDictation(DictateTranslated,4,@"en");
+    micReady();
+    handleQuickKey(translated,YES,4.6);
+    handleQuickKey(plain,YES,4.7);
+    handleQuickKey(plain,NO,5.2);
+    NSCAssert(dictating && [quickHint.stringValue hasPrefix:@"Release"],@"Ignore repeat and unrelated shortcuts");
+    micUpdate(NO,1,@"אתמול");
+    micUpdate(NO,1,@"בוקר");
+    micUpdate(NO,1,@"בוקר טוב");
+    finishTranslation(@"Yesterday");
+    NSCAssert(!translatedPreview.stringValue.length,@"Never attach a stale translation to a correction");
+    finishTranslation(@"Good morning");
+    NSCAssert([translatedPreview.stringValue isEqual:@"Good morning"] && inserts == 1,@"Live translation is preview only");
+    NSCAssert(spokenPreview.alignment == NSTextAlignmentRight && translatedPreview.alignment == NSTextAlignmentLeft,@"Independent directions");
+    NSRect before = quickPanel.frame;
+    micUpdate(YES,1,@"בוקר טוב.");
+    NSCAssert([translatedPreview.stringValue isEqual:@"Good morning"] && [spokenPreview.stringValue isEqual:@"בוקר טוב"],
+              @"Keep the previous pair while the final translation is pending");
+    micUpdate(YES,0,@"Welcome.");
+    NSCAssert(NSEqualRects(before,quickPanel.frame),@"Language switch leaves the notch still");
+    handleQuickKey(translated,NO,6);
+    micDone(nil);
+    NSCAssert(!dictating && stage == QuickTranscribing && inserts == 1,@"Release waits for the final translation");
+    finishTranslation(@"Good morning.");
+    NSCAssert(inserts == 2 && [inserted isEqual:@"Good morning. Welcome."],@"Pass through target speech in order");
+    NSCAssert([history.lastObject.translation isEqual:inserted] && [history.lastObject.source isEqual:@"בוקר טוב. Welcome."],
+              @"Keep both sides of one dictation");
+    settleMotion();
+
+    quickHeld[DictateAtCaret] = YES;
+    beginDictation(DictateAtCaret,7,nil);
+    handleQuickKey(plain,NO,7.5);
+    micReady();
+    micDone(nil);
+    NSCAssert(!dictating && stage == QuickIdle && !cancelKey,@"Hold released during startup cannot reopen the mic");
+
+    quickHeld[DictateTranslated] = YES;
+    beginDictation(DictateTranslated,8,@"en");
+    micReady();
+    micUpdate(YES,1,@"שלום");
+    handleQuickKey(translated,NO,9);
+    micDone(nil);
+    handleQuickKey(CancelKey,YES,9.1);
+    finishTranslation(@"Hello");
+    NSCAssert(stage == QuickIdle && history.count == 2 && inserts == 2,@"Esc invalidates a pending final translation");
+    quickHeld[DictateTranslated] = YES;
+    beginDictation(DictateTranslated,10,@"en");
+    micReady();
+    micUpdate(YES,0,@"Hello.");
+    micUpdate(YES,1,@"שלום.");
+    handleQuickKey(translated,NO,11);
+    micDone(nil);
+    finishTranslation(nil);
+    NSCAssert(inserts == 2 && [history.lastObject.source isEqual:@"Hello. שלום."] && !history.lastObject.translation.length,
+              @"Keep the original and never paste a partial result after failure");
+    quickHeld[DictateAtCaret] = YES;
+    beginDictation(DictateAtCaret,12,nil);
+    micReady();
+    micUpdate(YES,0,@"A different app.");
+    testFrontApp++;
+    handleQuickKey(plain,NO,13);
+    micDone(nil);
+    NSCAssert(inserts == 2 && [@"A different app." isEqual:[quickClipboard() stringForType:NSPasteboardTypeString]],
+              @"Switching apps during speech copies instead of inserting");
+
+    quickHeld[DictateAtCaret] = YES;
+    beginDictation(DictateAtCaret,14,nil);
+    micReady();
+    micUpdate(NO,0,@"Never commit a draft");
+    handleQuickKey(plain,NO,15);
+    micDone(nil);
+    NSCAssert(inserts == 2 && stage == QuickIdle && [quickStatus.stringValue isEqual:@"No speech heard"],@"No final, no paste");
+    [history removeAllObjects];
+    [quickClipboard() releaseGlobally];
+}
+
 static void testQuickActions(void) {
     testQuickKeys();
     testSelectionLanguage();
@@ -67,7 +193,7 @@ static void testQuickActions(void) {
     [controls openShortcuts:nil];
     page = (SettingsPage *)popover.contentViewController;
     [page refresh];
-    NSCAssert(!page.reset.hidden && [controls.shortcutRow.value isEqual:@"⌃⌥T"],@"The menu shows the keys in use");
+    NSCAssert(!page.reset.hidden && [controls.shortcutRow.value isEqual:@"⌃⌥T  ⌃⌥⇧D"],@"The menu shows the keys in use");
     page.recording = 0;
     page.note.stringValue = setQuickKeys(TranslateSelection,typedKey(kVK_ANSI_C,@"c",NSEventModifierFlagCommand));
     [page refreshKeys];
@@ -75,9 +201,10 @@ static void testQuickActions(void) {
     page.recording = -1;
     [page restore:nil];
     [page back:nil];
-    NSCAssert(popover.contentViewController == controls && [controls.shortcutRow.value isEqual:@"⌃⌥T  ⌃⌥D"],@"Back to the menu");
+    NSCAssert(popover.contentViewController == controls && [controls.shortcutRow.value isEqual:@"⌃⌥T  ⌃⌥D  ⌃⌥⇧D"],@"Back to the menu");
     live = YES;
-    startDictating();
+    startDictating(DictateAtCaret,0);
     NSCAssert(!dictating && stage == QuickIdle && !cancelKey,@"Captions keep the microphone");
     live = NO;
+    testDictationKeys();
 }
