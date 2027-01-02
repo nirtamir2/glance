@@ -33,6 +33,22 @@ with sync_playwright() as pw:
     assert page.locator('.download').get_attribute('href') == 'https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg'
     assert 'Notarized by Apple' in page.locator('.install').inner_text()
     assert '33 MB' in page.locator('#start').inner_text()
+    meta = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('meta[property],meta[name]')]
+        .map(m => [m.getAttribute('property') || m.name, m.content]))""")
+    assert meta['og:type'] == 'website'
+    assert meta['og:url'] == 'https://glance.nirtamir.com/'
+    assert meta['twitter:card'] == 'summary_large_image'
+    assert meta['og:image'] == meta['twitter:image'] == 'https://glance.nirtamir.com/social.png'
+    assert page.title() == meta['og:title'] == meta['twitter:title']
+    assert meta['og:description'] == meta['twitter:description']
+    for text in [meta['description'], meta['og:description'], meta['og:image:alt'], page.locator('.intro p').inner_text()]:
+        assert '94 languages' in text, text
+    faq = page.locator('#faq').text_content()
+    assert '94 speech choices' in faq and '240+ languages' in faq
+    # PNG stores its dimensions as two big-endian integers at byte 16.
+    png = (root / 'social.png').read_bytes()
+    size = [int.from_bytes(png[i:i+4], 'big') for i in (16, 20)]
+    assert size == [int(meta['og:image:width']), int(meta['og:image:height'])] == [1200, 630]
     assert page.locator('audio').evaluate('a => a.paused')
     assert page.locator('#es').get_attribute('lang') == 'es'
     assert page.locator('#es').inner_text() == '¿Podemos pasar la reunión al jueves?'

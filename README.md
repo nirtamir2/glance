@@ -1,11 +1,11 @@
 <p align="center"><img width="82" alt="Glance" src="site/glance.svg"></p>
 <h1 align="center">Glance</h1>
 
-<p align="center">Live multilingual captions for Mac audio, your microphone or both.<br>Choose a spoken language and an optional translation. Both run on device.</p>
+<p align="center">Live captions in 94 languages, translated into your language.<br>For Mac audio, your microphone or both. Captions and translation run on device.</p>
 
 <p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg">Download for Mac</a> · <a href="https://glance.nirtamir.com/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
-![Glance web demo showing Spanish captions and an English translation below a MacBook notch](site/social.png)
+![Follow every conversation. Live captions in 94 languages, translated into your language. A MacBook shows the Glance demo, with a Spanish question and its English translation under the notch.](site/social.png)
 
 Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance downloads language packs as you choose them. Once downloaded, captions and translation run offline. No account or API key is required.
 
@@ -63,7 +63,7 @@ If recognition stalls, Glance checks two short stretches of audio on this Mac. I
 
 In the menu bar, choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
 
-Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. Translation choices depend on the input. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
+Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. You can translate into 240+ languages. The exact list depends on the spoken language. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
 
 The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. While stopped, open **Manage downloads** to see storage used on your Mac, remove a pack with a second click, or revisit **Set up languages**. Speech files expand after download, so their size on disk may be larger. Removing a shared pack affects every language that uses it.
 
