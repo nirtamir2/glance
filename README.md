@@ -12,14 +12,14 @@ Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. Glance
 ## Quick start
 
 1. Download [**Glance.dmg**](https://github.com/nirtamir2/glance/releases/latest/download/Glance.dmg), open it and drag Glance to Applications. Or install with Homebrew: `brew install --cask nirtamir2/tap/glance`. Releases from 0.8.5 are signed with Developer ID and notarized by Apple. A zip is also on the [latest release](https://github.com/nirtamir2/glance/releases/latest) page. You can also build from source below.
-2. On first launch, choose a **Spoken language**. Leave **Translate captions** off for captions only, or turn it on and choose a target language. **Download & continue** shows the total size of the missing files. **Set up later** skips all downloads.
-3. Click the captions bubble in the menu bar. Choose **Preview** to try a layout without capturing audio. You can start captions as soon as speech is ready. Translation joins the live captions when its download finishes.
-   In the row below **Start captions**, choose **System audio** for apps and calls, **Microphone** for your Mac’s default input, or **System + mic** for both sides of a call. Stop captions before switching sources. With both, the live caption follows the other side and the transcript names each turn **Them** or **Me**. See [Both sides of a call](#both-sides-of-a-call).
+2. On first launch, a short tour asks which languages you hear and whether to listen to both sides of a call, then lets you try live captions with a spoken sentence. The button shows the download size before anything is fetched. Close the window to set up later. To see the tour again, quit Glance and run `open -a Glance --args --welcome`.
+3. Click the captions bubble in the menu bar. It fills in while Glance listens. In the row below **Start captions**, choose **System + mic** for both sides of a call, **System audio** for apps and calls only, or **Microphone** for your Mac’s default input. Glance starts with both and remembers your choice. Stop captions before switching. With both, the live caption follows the other side and the transcript names each turn **Them** or **Me**. See [Both sides of a call](#both-sides-of-a-call).
+   **Languages**, **Translation**, **Placement** and **Transcripts** open from the list below it. Translation is off until you turn it on. Under **Placement**, choose **Preview** to try a layout without capturing audio.
 4. Press **⌥⌘G** or choose **Start captions**. Allow access to your selected sources when macOS asks.
 5. Scroll up over the **Notch** to read an earlier phrase while Glance keeps listening. Scroll down to step forward or click **Live** to catch up. In any layout, tap **⌥⌘B** or choose **Pause reading**, then use the menu arrows to step through phrases. Tap **⌥⌘B** again to return to live captions. Hold the shortcut for a quick pause and release to resume.
 6. Press **⌥⌘G** again to stop. The full transcript stays available. If you paused scrolling, choose **Show latest** to see the remaining lines. Copy or save the transcript as UTF-8 text before starting the next session, or turn on [Save to files](#save-to-files) to keep each conversation automatically. Choose **Clear**, then **Clear?** to remove it from memory. Quit with the power button.
 
-If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If your input device changes, start captions again. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
+If you see no captions, check **Screen & System Audio Recording** or **Microphone** in System Settings → Privacy & Security for your chosen input, then restart Glance. If you connect headphones during a session, Glance continues with the new microphone. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
 ### Both sides of a call
 
@@ -28,12 +28,13 @@ With **System + mic**, Glance listens to your Mac’s audio and your microphone 
 - The live caption shows only the other side. Your completed words go to the transcript, its copies and saved files, and suggested replies.
 - In the transcript window your words are green and the other side’s are white. Copies and saved files name each turn **Them** or **Me**, since plain text has no color.
 - **Them** is everything your Mac plays, even when several people are on the call. **Me** is everything your microphone hears, including other people in the room.
-- Both sides use the spoken language you chose. **Auto** picks English or Hebrew for each side on its own.
-- Headphones work best. Without them your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear as yours too, and your words can be lost if you talk over loud speakers.
+- With several languages, Glance picks the language for each side on its own.
+- Without a microphone, or if you don’t allow access to it, Glance still captions the other side and says so in the menu.
+- Headphones work best. Bluetooth headphones can sound worse while their microphone is on. Choose **System audio**, or another input in System Settings → Sound, to avoid that. Without headphones your microphone also hears the call. Glance recognizes that echo and leaves it out, but it needs a few seconds of sound to do so. The other side’s first sentence can appear as yours too, and your words can be lost if you talk over loud speakers.
 
 ### Save to files
 
-Turn on **Save to files** in the menu bar to keep a Markdown file for each conversation. It is off by default. Files go to `Documents/Glance` unless you click the folder name and choose **Choose Folder…**. An Obsidian vault works well. macOS may ask for access to the folder.
+Open **Transcripts** in the menu bar and turn on **Save to files** to keep a Markdown file for each conversation. It is off by default. Files go to `Documents/Glance` unless you click the folder name and choose **Choose Folder…**. An Obsidian vault works well. macOS may ask for access to the folder.
 
 - Each file is named after its start time, such as `2027-01-01 14.05.md`. A new file begins when you start captions, or when someone speaks after more than ten minutes of silence.
 - Each completed caption is added as you go, with its translation and a time for every new minute. Conversations recorded with **System + mic** name each turn. Drafts are never saved. A caption can wait up to 20 seconds for its translation.
@@ -49,7 +50,7 @@ Starting with 0.9, downloaded copies check GitHub for signed updates automatical
 
 ### Speech vocabulary
 
-Open **Vocabulary** beside **Manage downloads** in the menu bar. Add up to 32 names or terms, one per line (64 characters each), and choose **Save**. Clear the list and save to remove it. Spelling hints take effect on the next caption session. They can influence similar words and do not guarantee exact spelling.
+Open **Languages** in the menu bar, then **Vocabulary**. Add up to 32 names or terms, one per line (64 characters each), and choose **Save**. Clear the list and save to remove it. Spelling hints take effect on the next caption session. They can influence similar words and do not guarantee exact spelling.
 
 Reblood and Glance share this plain-text list at `~/Library/Application Support/Speech Vocabulary/terms.txt` on this Mac. Pairly can read it when you opt in. The list is never populated from audio or screen history.
 
@@ -57,19 +58,21 @@ For a recurring mistake, add a line such as `Versal = Vercel` under **Correction
 
 ### Language packs
 
-The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. When the language is uncertain, Glance listens for up to half a second longer before switching. A close call keeps the previous language. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
+Open **Languages** in the menu bar and pick every language you hear, in any combination. Glance offers 94 TinyASR choices including dialects and script variants. Type a few letters to find one by its English or native name and press Return to pick it. Two variants of the same language, such as European and Brazilian Portuguese, replace each other because they sound too alike to tell apart.
 
-If recognition stalls, Glance checks two short stretches of audio on this Mac. If both point to the other language in Auto, Glance can switch even without a pause. With a specific language selected, Glance skips that speech and checks once a second for your language to return. Your selection stays fixed. A few draft words may appear before Glance catches a mismatch.
+With more than one language, Glance detects which one is spoken after pauses. When it is uncertain, it listens for up to half a second longer before switching. A close call keeps the previous language. Pick only the languages you expect: each one adds 50 to 60 MB of memory while listening, and a longer list makes the first words after a switch easier to mistake for a similar language.
 
-In the menu bar, choosing a spoken language downloads its speech pack. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
+If recognition stalls, Glance checks two short stretches of audio on this Mac. If both point to another language you picked, Glance can switch even without a pause. With a single language, Glance skips that speech and checks once a second for your language to return. A few draft words may appear before Glance catches a mismatch.
+
+**Download** in either page fetches what is missing and shows the size first. To translate, open **Translation**, turn it on and choose a target language. Stop listening before changing the languages. Glance remembers the translation setting for each set of languages.
 
 Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. You can translate into 240+ languages. The exact list depends on the spoken language. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
 
-The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. While stopped, open **Manage downloads** to see storage used on your Mac, remove a pack with a second click, or revisit **Set up languages**. Speech files expand after download, so their size on disk may be larger. Removing a shared pack affects every language that uses it.
+The first download contacts Hugging Face for the selected model files. Audio stays on your Mac. Captions and translation work offline. Only the optional Copilot feature sends caption text to a model when you ask. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. While stopped, open **Languages**, then **Manage downloads** to see storage used on your Mac or remove a pack with a second click. Speech files expand after download, so their size on disk may be larger. Removing a shared pack affects every language that uses it.
 
 ### Reading live captions
 
-To launch Glance and start system audio captions in one step, run `open ~/Applications/Glance.app --args --listen` while Glance is closed. A normal launch leaves listening off.
+To launch Glance and start captions in one step, run `open ~/Applications/Glance.app --args --listen` while Glance is closed. A normal launch leaves listening off.
 
 Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Words appear as you speak. The last word of a draft can wait up to 380 ms for confirmation. Once two words are visible, Glance can start translating a draft without waiting for the next speech update. It checks more translation options for each completed phrase and saves only that result in the transcript.
 
@@ -107,7 +110,7 @@ While captions or a preview are active, Glance prepares the selected provider wi
 
 ### Privacy and limitations
 
-Glance launches with listening off and **System audio** selected. System audio includes sounds from all apps, including notifications. Glance requests microphone access only when you start a mode that uses it. The selection remains in effect until you change it or quit.
+Glance launches with listening off. The first time you start captions, macOS asks for system audio and microphone access, because Glance listens to both sides unless you choose otherwise. System audio includes sounds from all apps, including notifications. Glance uses only the sources you selected and remembers the selection.
 
 Glance keeps temporary audio buffers in memory and discards them as it processes them. It retains the transcript in memory until you clear it, successfully start another session or quit. Nothing is written to disk unless you choose **Save…** or turn on **Save to files**. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Copy sends text to the system clipboard and Save writes a file you select. Both the caption overlay and transcript window can be visible during screen sharing.
 

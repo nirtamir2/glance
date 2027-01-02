@@ -3,7 +3,7 @@
 #import "Surface.h"
 #import <QuartzCore/QuartzCore.h>
 
-static NSBezierPath *notchPath(NSRect bounds) {
+NSBezierPath *notchPath(NSRect bounds) {
     CGFloat left = NSMinX(bounds) + shoulder, right = NSMaxX(bounds) - shoulder;
     CGFloat top = NSMaxY(bounds), bottom = NSMinY(bounds);
     CGFloat r = MIN(24, NSHeight(bounds) * 0.45);

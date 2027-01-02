@@ -206,7 +206,7 @@ static void testReplies(void) {
     [events removeAllObjects];
     NSString *q = @"¿Podemos pasar la reunión al jueves?";
     NSString *other = @"Can we move the meeting to Thursday?";
-    gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0);
+    gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0,0);
     toggleReplies();
     NSCAssert(replyButton.hidden && !replying && !events.count, @"Off by default, no request");
     model.enabled = YES;
@@ -264,7 +264,7 @@ static void testReplies(void) {
     [events removeAllObjects];
     // The session redraws the same live caption, then shares the conversation.
     NSString *talk = [@"Them: " stringByAppendingString:q];
-    gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0);
+    gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0,0);
     gc_converse(UTF8(talk),0,true,true);
     NSCAssert(reply == prepared && !standby && replyState == ReplyWaiting && !replyLine.hidden && !timeout && !reading,
               @"Ask at once while captions stay live");
@@ -316,7 +316,7 @@ static void testReplies(void) {
     talk = [talk stringByAppendingString:@"?"];
     gc_converse(UTF8(talk),0,true,false);
     NSCAssert(turnTimer == pause,@"Late punctuation doesn't");
-    gc_show(UTF8(q2),UTF8(other2),0,true,5,gc_now(),false,0);
+    gc_show(UTF8(q2),UTF8(other2),0,true,5,gc_now(),false,0,0);
     NSCAssert([original.stringValue isEqual:q2] && [suggestion isEqual:first] && answer.enabled,@"Captions move on above the suggestion");
     snap(surface,@"build/reply-next-turn.png");
     [pause fire];
@@ -343,7 +343,7 @@ static void testReplies(void) {
               @"A pass keeps the last suggestion");
 
     // Looking back and silence pause the captions, not the replies.
-    gc_show(UTF8(q),UTF8(other),0,true,3,gc_now(),true,0);
+    gc_show(UTF8(q),UTF8(other),0,true,3,gc_now(),true,0,0);
     NSCAssert(replying && reading && !replyLine.hidden,@"Look back while replies stay on");
     gc_quiet(0,true);
     NSCAssert(replying && panel.visible && !original.stringValue.length && !replyLine.hidden && !timeout && !replyButton.hidden,
@@ -373,7 +373,7 @@ static void testReplies(void) {
 
     // One failure keeps going. A second in a row stops asking.
     toggleReplies();
-    gc_show(UTF8(q),UTF8(other),0,true,6,gc_now(),false,0);
+    gc_show(UTF8(q),UTF8(other),0,true,6,gc_now(),false,0,0);
     [events removeAllObjects];
     NSString *works = [NSString stringWithContentsOfFile:fixture encoding:NSUTF8StringEncoding error:nil];
     [ReplyRequest prepare:nil];

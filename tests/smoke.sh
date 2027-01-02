@@ -99,6 +99,22 @@ PY
                $1=="he" && stage==1 { stage=2 }
                $1=="en" && stage==2 { stage=3 }
                END { exit stage!=3 }' build/auto.txt
+  # Any set of languages works, not only English and Hebrew.
+  "$app" --download en,he,es
+  python3 - <<'PY'
+import wave
+with wave.open("build/three.wav","wb") as out:
+    out.setparams((1,2,16000,0,"NONE","not compressed"))
+    for name in ("en","spanish","he"):
+        with wave.open("build/"+name+".wav","rb") as source:
+            out.writeframes(source.readframes(source.getnframes()))
+        out.writeframes(bytes(32000))
+PY
+  "$app" --smoke build/three.wav en,he,es | tee build/three.txt
+  awk -F '\t' '$1=="en" && /15/ { stage=1 }
+               $1=="es" && /jueves/ && stage==1 { stage=2 }
+               $1=="he" && /שישי/ && stage==2 { stage=3 }
+               END { exit stage!=3 }' build/three.txt
   # A switch to Hebrew in the middle of a turn, without a pause to split it.
   python3 - <<'PY'
 import wave

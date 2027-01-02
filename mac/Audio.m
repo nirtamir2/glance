@@ -113,7 +113,7 @@ static void deliver(AudioFeed *system, AudioFeed *mic, Recognizer *decoder, Reco
     dispatch_queue_t worker, lane;
     dispatch_source_t wake;
     Recognizer *decoder, *own;
-    BOOL running, connected, micTap;
+    BOOL running, connected, micTap, replacing;
 }
 - (void)end:(NSString *)error;
 @end
@@ -174,9 +174,8 @@ static Sound *active;
     if (!format.channelCount || format.sampleRate <= 0 || format.commonFormat != AVAudioPCMFormatFloat32 ||
         (format.interleaved && format.channelCount > 1))
         return @"No usable microphone. Choose an input in System Settings → Sound, then start again.";
-    mic = [[AudioFeed alloc] initWithRate:format.sampleRate];
-    if (!mic) return @"Glance couldn’t convert the microphone input to speech audio.";
-    AudioFeed *feed = mic;
+    AudioFeed *feed = [[AudioFeed alloc] initWithRate:format.sampleRate];
+    if (!feed) return @"Glance couldn’t convert the microphone input to speech audio.";
     dispatch_source_t signal = wake;
     // Keep the native input format. For planar multi-channel devices the
     // first channel supplies the mono speech input.
@@ -199,9 +198,47 @@ static Sound *active;
     __weak Sound *weakSelf = self;
     inputObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
         object:engine queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            [weakSelf end:@"The audio input changed. Check your microphone and start captions again."];
+            [weakSelf replaceMicrophone:0];
         }];
+    [self useMicrophone:feed];
     return nil;
+}
+
+// The worker reads the feed once the session is connected.
+- (void)useMicrophone:(AudioFeed *)feed {
+    if (!connected) mic = feed;
+    else dispatch_async(worker,^{ self->mic = feed; });
+}
+
+- (void)disconnectMicrophone {
+    if (inputObserver) [NSNotificationCenter.defaultCenter removeObserver:inputObserver];
+    inputObserver = nil;
+    if (micTap) [engine.inputNode removeTapOnBus:0];
+    micTap = NO;
+    [engine stop];
+    engine = nil;
+}
+
+// Without a microphone, still caption the other side.
+- (void)dropMicrophone {
+    [self disconnectMicrophone];
+    [self useMicrophone:nil];
+    post(MicrophoneMissing,0,nil);
+}
+
+// Headphones came or went. Give the new input a moment, then carry on with it.
+- (void)replaceMicrophone:(NSUInteger)attempt {
+    if (replacing && !attempt) return;
+    replacing = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if (!self->running) return;
+        [self disconnectMicrophone];
+        NSString *error = [self connectMicrophone];
+        if (error && attempt < 3) { [self replaceMicrophone:attempt+1]; return; }
+        self->replacing = NO;
+        if (error && self->system) [self dropMicrophone];
+        else if (error) [self end:error];
+    });
 }
 
 - (void)connect:(AudioSource)source {
@@ -213,7 +250,11 @@ static Sound *active;
         OSStatus result = [self connectSystem];
         if (result) error = [NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)result];
     }
-    if (!error && source != SystemSound) error = [self connectMicrophone];
+    if (!error && source == Microphone) error = [self connectMicrophone];
+    if (!error && source == BothSources && [self connectMicrophone]) {
+        own = nil;
+        [self dropMicrophone];
+    }
     if (error) {
         dispatch_source_cancel(wake);
         dispatch_resume(wake);
@@ -266,6 +307,10 @@ static Sound *active;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!self->running) return;
             if (granted) [self load:language source:source];
+            else if (source == BothSources) {
+                [self load:language source:SystemSound];
+                post(MicrophoneMissing,0,nil);
+            }
             else [self end:@"Allow Glance under System Settings → Privacy & Security → Microphone, or select System audio."];
         });
     }];
@@ -274,9 +319,7 @@ static Sound *active;
 - (void)end:(NSString *)error {
     if (!running) return;
     running = NO;
-    if (inputObserver) [NSNotificationCenter.defaultCenter removeObserver:inputObserver];
-    if (micTap) [engine.inputNode removeTapOnBus:0];
-    [engine stop];
+    [self disconnectMicrophone];
     if (proc) {
         AudioDeviceStop(aggregate,proc);
         AudioDeviceDestroyIOProcID(aggregate,proc);

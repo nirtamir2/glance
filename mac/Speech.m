@@ -103,11 +103,47 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source, bool 
 
 enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 
+// A loaded speech model. Related languages and both sides of a call share it.
+@interface SpeechModel : NSObject {
+@public
+    tinyasr_models *models;
+}
+@end
+@implementation SpeechModel
++ (instancetype)load:(NSString *)pack {
+    if (!verifyPack(pack)) return nil;
+    char error[512] = {};
+    NSString *path = [packFolder(pack) stringByAppendingPathComponent:@"speech.tzf"];
+    SpeechModel *model = SpeechModel.new;
+    model->models = tinyasr_load_file(path.fileSystemRepresentation,
+                                      resource(@"silero_vad.onnx").fileSystemRepresentation,error,sizeof(error));
+    if (!model->models) return nil;
+    tinyasr_set_threads(model->models,3);
+    return model;
+}
+// Load every pack at once, so more languages don't mean a longer wait.
++ (NSArray<SpeechModel *> *)loadFor:(NSArray<NSString *> *)codes {
+    NSArray *packs = requiredPacks(codes,nil);
+    NSMutableDictionary *loaded = NSMutableDictionary.dictionary;
+    dispatch_apply(packs.count,DISPATCH_APPLY_AUTO,^(size_t i) { @autoreleasepool {
+        SpeechModel *model = [self load:packs[i]];
+        @synchronized(loaded) { loaded[packs[i]] = model; }
+    } });
+    if (loaded.count < packs.count) return nil;
+    NSMutableArray *models = NSMutableArray.array;
+    for (NSString *code in codes) [models addObject:loaded[speechPack(code)]];
+    return models;
+}
+- (void)dealloc { if (models) tinyasr_free(models); }
+@end
+
 @implementation Recognizer {
-    tinyasr_models *models[2];
+    // One entry for each spoken language, in the same order.
+    NSArray<NSString *> *spoken, *voices;
+    NSArray<SpeechModel *> *models;
     tinyasr_session *stream;
     TinylidModel *identifier;
-    NSUInteger source, quiet;
+    NSUInteger choice, source, quiet;
     BOOL automatic, checkingAgain;
     NSInteger previousLanguage, firstGuess;
     NSString *terms;
@@ -117,7 +153,6 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     NSUInteger heard, probeStart, received, decodedThrough, quietThrough;
     NSString *mismatch;
     BOOL triedIdentifier, hasOpenWords;
-    Recognizer *lender;
     EchoTrack *echoes;
     void (^emit)(BOOL, NSUInteger, NSString *);
 }
@@ -140,19 +175,24 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 - (instancetype)initSharing:(Recognizer *)other output:(void (^)(BOOL, NSUInteger, NSString *))output {
     self = [super init];
     if (!self || !other) return nil;
-    lender = other;
     echoes = EchoTrack.new;
     emit = [output copy];
     terms = other->terms;
     correct = other->correct;
     previousLanguage = -1;
-    automatic = other->automatic;
-    for (int i=0; i<2; i++) models[i] = other->models[i];
-    if (automatic) {
-        if (![self loadIdentifier]) return nil;
-        pending = NSMutableData.data;
-    } else if (![self begin:other->source]) return nil;
-    return self;
+    spoken = other->spoken;
+    voices = other->voices;
+    models = other->models;
+    return [self prepare] ? self : nil;
+}
+
+// With several languages, wait for speech to choose one. With a single
+// language, start listening for it right away.
+- (BOOL)prepare {
+    automatic = spoken.count > 1;
+    if (!automatic) return [self begin:0];
+    pending = NSMutableData.data;
+    return [self loadIdentifier];
 }
 
 - (instancetype)initWithLanguage:(NSUInteger)language output:(void (^)(BOOL, NSUInteger, NSString *))output {
@@ -161,34 +201,25 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     emit = [output copy];
     terms = speechVocabulary();
     correct = speechCorrection();
-    char error[512] = {};
-    NSString *vadPath = resource(@"silero_vad.onnx");
     previousLanguage = -1;
-    automatic = language == 2;
     if (language >= speechCodes().count) return nil;
-    for (int i=0; i<(automatic ? 2 : 1); i++) {
-        NSString *pack = speechPack(speechCodes()[automatic ? i : language]);
-        if (!verifyPack(pack)) return nil;
-        NSString *path = [packFolder(pack) stringByAppendingPathComponent:@"speech.tzf"];
-        models[i] = tinyasr_load_file(path.fileSystemRepresentation,
-                                      vadPath.fileSystemRepresentation,error,sizeof(error));
-        if (!models[i]) return nil;
-        tinyasr_set_threads(models[i], 3);
-    }
-    if (automatic) {
-        if (![self loadIdentifier]) return nil;
-        pending = NSMutableData.data;
-    } else if (![self begin:language]) return nil;
-    return self;
+    NSString *code = speechCodes()[language];
+    spoken = [code isEqual:@"auto"] ? LanguageChoice.current.sources : @[code];
+    NSMutableArray *names = NSMutableArray.array;
+    for (NSString *each in spoken) [names addObject:speechVoice(each)];
+    voices = names;
+    models = [SpeechModel loadFor:spoken];
+    return models && [self prepare] ? self : nil;
 }
 
-- (BOOL)begin:(NSUInteger)lang {
+- (BOOL)begin:(NSUInteger)index {
     char error[512] = {};
-    source = lang;
+    choice = index;
+    source = [speechCodes() indexOfObject:spoken[index]];
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
     hasOpenWords = NO;
     received = decodedThrough = quietThrough = 0;
-    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
+    stream = tinyasr_session_new(models[index]->models, spoken[index].UTF8String, NULL,4,0,error,sizeof(error));
     if (stream && terms.length) tinyasr_session_set_context(stream,NULL,NULL,terms.UTF8String,0);
     return stream != NULL;
 }
@@ -235,6 +266,15 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     [self resetProbe];
 }
 
+// Choose between your languages, or between all of them when you listen to one.
+- (NSString *)identify:(const float *)pcm count:(NSUInteger)n confidence:(float *)confidence {
+    char code[32] = {};
+    NSString *candidates = automatic ? [voices componentsJoinedByString:@","] : nil;
+    if (tinylid_detect(identifier,pcm,n,candidates.UTF8String,code,sizeof(code),confidence) != 1) return nil;
+    NSString *guess = [NSString stringWithUTF8String:code];
+    return automatic && ![voices containsObject:guess] ? nil : guess;
+}
+
 // Skip the language identifier during silence. After two strong votes,
 // accept weaker evidence to stay suspended than to enter that state.
 - (NSString *)foreignSpeech:(const float *)pcm count:(NSUInteger)n {
@@ -245,13 +285,12 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
         return nil;
     }
     if (![self loadIdentifier]) return nil;
-    char code[32] = {};
     float confidence = 0;
-    if (tinylid_detect(identifier,pcm,n,automatic ? "en,he" : NULL,code,sizeof(code),&confidence) != 1 ||
-        confidence < (stream ? .70f : .40f)) return nil;
-    NSString *guess = [NSString stringWithUTF8String:code];
+    NSString *guess = [self identify:pcm count:n confidence:&confidence];
+    if (!guess || confidence < (stream ? .70f : .40f)) return nil;
+    if (automatic) return [guess isEqual:voices[choice]] ? nil : guess;
     NSString *base = speechBase(guess) ?: guess;
-    return [base isEqual:speechBase(speechCodes()[source])] ? nil : base;
+    return [base isEqual:speechBase(spoken[choice])] ? nil : base;
 }
 
 - (void)replayProbeIn:(NSUInteger)language {
@@ -276,15 +315,15 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
             if (hasOpenWords) [self closeStream];
             else { tinyasr_session_free(stream); stream = NULL; }
             if (automatic) {
-                previousLanguage = [other isEqual:@"he"];
-                [self replayProbeIn:previousLanguage];
+                previousLanguage = (NSInteger)[voices indexOfObject:other];
+                [self replayProbeIn:(NSUInteger)previousLanguage];
             }
         } else if (received >= decodedThrough + StallLimit &&
                    (received == quietThrough || received >= quietThrough + StallLimit)) {
             // Trim a long idle stream during silence. When sound returns,
             // give it a full stall interval before forcing a final pass.
             [self closeStream];
-            [self begin:source];
+            [self begin:choice];
         } else if (other) {
             // A different foreign language starts a fresh pair of votes.
             [probe replaceBytesInRange:NSMakeRange(0,offset*sizeof(float)) withBytes:NULL length:0];
@@ -292,7 +331,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
             mismatch = other;
             return;
         }
-    } else if (!other) [self replayProbeIn:source];
+    } else if (!other) [self replayProbeIn:choice];
     if (!stream && !automatic && !ending) {
         probeStart = SpeechRate;
         [probe replaceBytesInRange:NSMakeRange(0,(n-probeStart)*sizeof(float)) withBytes:NULL length:0];
@@ -320,16 +359,15 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
     [self checkProbeEnding:NO];
 }
 
-// In bilingual mode keep the beginning of a turn until we have enough speech
+// With several languages, keep the beginning of a turn until we have enough speech
 // to identify it, then replay the entire prefix into the selected recognizer.
 - (void)routeEnding:(BOOL)ending {
     NSUInteger n = pending.length/sizeof(float);
     if (!n) return;
-    char code[32] = {};
     float probability = 0;
-    int found = tinylid_detect(identifier, pending.bytes, n, "en,he", code, sizeof(code), &probability);
-    if (found == 1) {
-        NSInteger guess = !strcmp(code,"he");
+    NSString *found = [self identify:pending.bytes count:n confidence:&probability];
+    if (found) {
+        NSInteger guess = (NSInteger)[voices indexOfObject:found];
         NSInteger language = captionLanguage(previousLanguage, guess, probability, ending || checkingAgain,
                                              checkingAgain && firstGuess == guess);
         if (language < 0) {
@@ -337,7 +375,7 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
             checkingAgain = YES;
             return;
         }
-        if ([self begin:language]) {
+        if ([self begin:(NSUInteger)language]) {
             previousLanguage = language;
             [self decode:pending.bytes count:n];
         }
@@ -391,7 +429,6 @@ enum { SpeechRate = 16000, StallLimit = 12*SpeechRate };
 }
 - (void)dealloc {
     if (stream) tinyasr_session_free(stream);
-    for (int i=0; i<2; i++) if (models[i] && !lender) tinyasr_free(models[i]);
     if (identifier) tinylid_free(identifier);
 }
 @end

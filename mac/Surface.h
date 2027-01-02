@@ -23,3 +23,4 @@ typedef NS_ENUM(NSInteger, NotchState) { NotchClosed, NotchListening, NotchExpan
 @end
 
 NSDictionary *languageStyle(CGFloat alpha);
+NSBezierPath *notchPath(NSRect bounds);

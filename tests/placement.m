@@ -87,7 +87,7 @@ static void settleDrag(void) {
 static void place(NSString *text, NSString *translated) {
     for (NSArray *event in events) if ([event[0] integerValue] == Position) position = [event[1] integerValue];
     [events removeAllObjects];
-    gc_show(UTF8(text),UTF8(translated),position,true,0,gc_now(),false,0);
+    gc_show(UTF8(text),UTF8(translated),position,true,0,gc_now(),false,0,0);
 }
 
 static void testTearOff(void) {
@@ -122,7 +122,7 @@ static void testTearOff(void) {
     mouse(NSEventTypeLeftMouseDragged,NSMakePoint(start.x+8,start.y-34),1);
     NSCAssert(drag.phase == DragPull && surface.docked && !timeout && NSEqualRects(panel.frame,docked) &&
               surface.pull.y > 14 && NSMinY(body.frame) < 0,@"Captions stretch inside the same window");
-    gc_show(UTF8(@"Could we move the meeting to Friday?"),UTF8(he),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Could we move the meeting to Friday?"),UTF8(he),0,true,0,gc_now(),false,0,0);
     NSCAssert(surface.pull.y > 14 && NSMinY(body.frame) < 0 && !timeout,@"New words keep the pull");
     [surface displayIfNeeded];
     NSBitmapImageRep *rep = [surface bitmapImageRepForCachingDisplayInRect:surface.bounds];
@@ -145,7 +145,7 @@ static void testTearOff(void) {
     NSPoint drop = NSMakePoint(NSMinX(area)+400,NSMidY(area));
     mouse(NSEventTypeLeftMouseDragged,drop,1);
     pass(.3);
-    gc_show(UTF8(text),UTF8(he),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(text),UTF8(he),0,true,0,gc_now(),false,0,0);
     NSCAssert(surface.floating && !timeout && !stub.visible && !((DockOutline *)dockOutline.contentView).near &&
               hypot(NSMidX(onScreen(body.frame))-drop.x,NSMinY(onScreen(body.frame))+50-notchBleed-drop.y) < 1,
               @"Words arrive while it follows the pointer");
@@ -180,7 +180,7 @@ static void testTearOff(void) {
     [pauseButton performClick:nil];
     NSCAssert([events.lastObject[0] integerValue] == LookBack,@"Pause");
     [events removeAllObjects];
-    gc_show(UTF8(text),UTF8(he),3,true,0,gc_now(),true,0);
+    gc_show(UTF8(text),UTF8(he),3,true,0,gc_now(),true,0,0);
     revealMenuAt(NSZeroPoint,0);
     NSCAssert(barShown && !liveButton.hidden && pauseButton.hidden,@"Keep the way back in sight while paused");
     place(text,he);
@@ -238,10 +238,10 @@ static void testTearOff(void) {
     for (NSScreen *display in NSScreen.screens) {
         screen = display;
         placeCaptions(0);
-        gc_show(UTF8(text),UTF8(he),0,true,0,gc_now(),false,0);
+        gc_show(UTF8(text),UTF8(he),0,true,0,gc_now(),false,0,0);
         NSCAssert(NSEqualPoints(captionSpot(),dockSpot(display)),@"Notch on %@",display.localizedName);
         placeCaptions(3);
-        gc_show(UTF8(text),UTF8(he),3,true,0,gc_now(),false,0);
+        gc_show(UTF8(text),UTF8(he),3,true,0,gc_now(),false,0,0);
         NSCAssert(NSContainsRect(display.visibleFrame,onScreen(body.frame)),@"Floating on %@",display.localizedName);
     }
     gc_hide();

@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 
-// The two candidates share a probability distribution. Require roughly a
-// three-to-one lead to switch, and give uncertain turns one more half second.
+// The candidates share a probability distribution. Require a three-to-one lead
+// over the rest to switch, and give uncertain turns one more half second.
 static inline NSInteger captionLanguage(NSInteger previous, NSInteger guess,
                                          float confidence, BOOL lastChance, BOOL repeated) {
     // A second matching vote can confirm a switch with a smaller lead.
