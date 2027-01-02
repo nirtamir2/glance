@@ -16,6 +16,8 @@ checkout() {
   fi
   test "$(git -C "$path" rev-parse HEAD)" = "$rev"
 }
+# 82df8aaa guesses words in a language it does not know, where this revision returns
+# nothing. Recognizer uses that silence to notice a switch between languages.
 checkout tinyasr dkaraush/tinyasr c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 checkout ct2 OpenNMT/CTranslate2 9682411cc1fe1251617838ea02e70fa91112159b
 checkout sp google/sentencepiece 31646a467d2051eb904e0b45de3a73e91fe1c1e3

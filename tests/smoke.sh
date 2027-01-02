@@ -99,4 +99,16 @@ PY
                $1=="he" && stage==1 { stage=2 }
                $1=="en" && stage==2 { stage=3 }
                END { exit stage!=3 }' build/auto.txt
+  # A switch to Hebrew in the middle of a turn, without a pause to split it.
+  python3 - <<'PY'
+import wave
+with wave.open("build/switch.wav","wb") as out:
+    out.setparams((1,2,16000,0,"NONE","not compressed"))
+    for name in ("fast","other"):
+        with wave.open("build/"+name+".wav","rb") as source:
+            out.writeframes(source.readframes(source.getnframes()))
+PY
+  "$app" --smoke build/switch.wav auto | tee build/switch.txt
+  grep -qi '^en.*thank you' build/switch.txt
+  grep -q '^he.*ההפסקה' build/switch.txt
 fi
