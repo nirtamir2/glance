@@ -231,7 +231,7 @@ static void testReplies(void) {
         "            echo '{\"method\":\"item/started\",\"params\":{\"threadId\":\"t\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"phase\":\"final_answer\"}}}'\n"
         "            case \"$line\" in\n"
         "                *martes*) answer='-';;\n"
-        "                *viernes*) case \"$line\" in *Suggested*hora*viernes*) ;; *) exit 9;; esac; answer='El viernes me va bien.';;\n"
+        "                *viernes*) case \"$line\" in *Suggested*hora*viernes*) ;; *) exit 9;; esac; answer='Déjame revisar mi calendario.';;\n"
         "                *) answer='';;\n"
         "            esac\n"
         "            if [ -n \"$answer\" ]; then\n"
@@ -266,10 +266,15 @@ static void testReplies(void) {
     NSString *talk = [@"Them: " stringByAppendingString:q];
     gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0,0);
     gc_converse(UTF8(talk),0,true,true);
-    NSCAssert(reply == prepared && !standby && replyState == ReplyWaiting && !replyLine.hidden && !timeout && !reading,
+    NSCAssert(reply == prepared && !standby && replyState == ReplyWaiting && !replyLine.hidden && timeout.valid && !reading && replyButton.hidden && !replyLine.stop.hidden,
               @"Ask at once while captions stay live");
     snap(surface,@"build/reply-pending.png");
-    ReplyRow *answer = replyLine.subviews.firstObject, *translated = replyLine.subviews.lastObject;
+    ReplyRow *answer = nil, *translated = nil;
+    for (NSView *view in replyLine.subviews) if ([view isKindOfClass:ReplyRow.class]) {
+        if (!answer) answer = (ReplyRow *)view;
+        else translated = (ReplyRow *)view;
+    }
+    NSTimer *silence = timeout;
     for (int i=0;replyState == ReplyWaiting && i<12;i++) pumpReplyEvents();
     NSCAssert(replyState == ReplyStreaming && [suggestion isEqual:@"¿A qué hora"],@"Read the first words before the final answer %@",suggestion);
     [answer performClick:nil];
@@ -298,12 +303,11 @@ static void testReplies(void) {
     finishTranslation = nil;
     NSCAssert(NSMaxY(panel.frame)==top && NSMinY(panel.frame)+NSMaxY(original.superview.frame)==y,
         @"Growing beneath doesn't move captions");
-    NSCAssert(liveButton.hidden && standby,@"Ready for the next turn");
+    NSCAssert(liveButton.hidden && standby && timeout == silence,@"Reply updates do not extend the silence delay");
     snap(surface,@"build/reply-complete.png");
 
-    // The caller goes on. The suggestion stays readable until the next is whole.
+    // The caller changes the question. Old words immediately lose their copy targets.
     NSString *q2 = @"¿Y el viernes?", *other2 = @"And Friday?";
-    NSString *first = suggestion;
     CGFloat height = NSHeight(replyLine.frame);
     talk = [talk stringByAppendingFormat:@"\nThem: %@",@"¿Y el"];
     gc_converse(UTF8(talk),0,true,false);
@@ -317,59 +321,121 @@ static void testReplies(void) {
     gc_converse(UTF8(talk),0,true,false);
     NSCAssert(turnTimer == pause,@"Late punctuation doesn't");
     gc_show(UTF8(q2),UTF8(other2),0,true,5,gc_now(),false,0,0);
-    NSCAssert([original.stringValue isEqual:q2] && [suggestion isEqual:first] && answer.enabled,@"Captions move on above the suggestion");
+    NSCAssert(!silence.valid && timeout.valid,@"A new phrase gets a full silence delay");
+    NSCAssert([original.stringValue isEqual:q2] && [suggestion isEqual:@"Updating…"] && !meaning &&
+              !answer.enabled && !translated.enabled,@"A new question immediately retires both lines");
     snap(surface,@"build/reply-next-turn.png");
     [pause fire];
-    NSCAssert(reply && replyState == ReplyReady && [suggestion isEqual:first],@"Thinking doesn't hide the last suggestion");
+    NSCAssert(reply && replyState == ReplyWaiting && !answer.enabled,@"Wait for the current reply");
     for (int i=0;!finishTranslation && i<20;i++) pumpReplyEvents();
-    NSCAssert(!reply && finishTranslation && [suggestion isEqual:first],@"Hold the swap for the translation");
-    finishTranslation(@"Friday works for me.");
-    NSCAssert([suggestion isEqual:@"El viernes me va bien."] && [meaning isEqual:@"Friday works for me."],@"Both lines change together");
+    NSCAssert(!reply && finishTranslation && !meaning && answer.enabled,@"Read the current answer immediately");
+    void (^lateTranslation)(NSString *) = finishTranslation;
+    finishTranslation(@"Let me check my calendar.");
+    NSCAssert([suggestion isEqual:@"Déjame revisar mi calendario."] && [meaning isEqual:@"Let me check my calendar."],@"Current pair");
     NSCAssert(NSHeight(replyLine.frame) >= height && NSMaxY(panel.frame) == top,@"The panel never bounces between turns");
     finishTranslation = nil;
     snap(surface,@"build/reply-second.png");
 
-    // Your own turn is context only. Nothing new to say leaves the line alone.
-    NSString *mine = [talk stringByAppendingString:@"\nMe: El viernes me va bien."];
+    NSString *mine = [talk stringByAppendingString:@"\nMe: Déjame revisar mi calendario."];
     gc_converse(UTF8(mine),0,false,false);
-    NSCAssert(!turnTimer && [conversation isEqual:mine],@"Never answer yourself");
+    lateTranslation(@"Too late.");
+    NSCAssert(!turnTimer && [conversation isEqual:mine] && !meaning && !answer.enabled &&
+              [suggestion isEqual:@"Listening…"],@"My words dismiss the suggestion and any late translation");
     talk = [mine stringByAppendingString:@"\nThem: Genial, el martes te escribo."];
     gc_converse(UTF8(talk),0,true,false);
-    NSCAssert([conversationWithOffers() containsString:@"jueves?\nSuggested: ¿A qué hora te viene bien?\nThem: ¿Y el viernes?\nSuggested: El viernes me va bien.\nMe:"],
+    NSCAssert([conversationWithOffers() containsString:@"jueves?\nSuggested: ¿A qué hora te viene bien?\nThem: ¿Y el viernes?\nSuggested: Déjame revisar mi calendario.\nMe:"],
               @"Suggestions keep their place %@",conversationWithOffers());
     [turnTimer fire];
     for (int i=0;reply && i<20;i++) pumpReplyEvents();
-    NSCAssert(!finishTranslation && offers.count == 2 && replyState == ReplyReady && [suggestion isEqual:@"El viernes me va bien."],
-              @"A pass keeps the last suggestion");
+    NSCAssert(!finishTranslation && offers.count == 2 && replyState == ReplyWaiting && !answer.enabled,
+              @"A pass does not resurrect the last suggestion");
 
-    // Looking back and silence pause the captions, not the replies.
-    gc_show(UTF8(q),UTF8(other),0,true,3,gc_now(),true,0,0);
-    NSCAssert(replying && reading && !replyLine.hidden,@"Look back while replies stay on");
-    gc_quiet(0,true);
-    NSCAssert(replying && panel.visible && !original.stringValue.length && !replyLine.hidden && !timeout && !replyButton.hidden,
-              @"Silence keeps the suggestion");
-    snap(surface,@"build/reply-silence.png");
-
-    // Speech during a request is answered next, never dropped.
+    // The reply timer used to survive a quick answer and send a request ending with Me.
+    NSString *more = [talk stringByAppendingString:@"\nThem: ¿También el jueves?"];
+    gc_converse(UTF8(more),0,true,false);
+    NSTimer *pending = turnTimer;
+    NSCAssert(pending.valid,@"A pause is pending");
+    NSString *quick = [more stringByAppendingString:@"\nMe: Sí."];
+    gc_converse(UTF8(quick),0,false,false);
+    [pending fire];
+    NSCAssert(!pending.valid && !turnTimer && !reply && [conversation isEqual:quick] && !answer.enabled,
+              @"Answering during the pause cancels the pending request");
     model.instructions = @"hold";
     gc_converse(UTF8(q),0,true,true);
-    ReplyRequest *busy = reply;
-    NSString *more = [q stringByAppendingString:@"\nY también el martes."];
+    for (int i=0;replyState == ReplyWaiting && i<15;i++) pumpReplyEvents();
+    NSCAssert(reply && replyState == ReplyStreaming,@"Hold the next answer mid-stream");
+    gc_converse(UTF8(mine),0,false,false);
+    NSCAssert(!reply && !turnTimer && !meaning && replyState == ReplyWaiting && !answer.enabled,
+              @"My words cancel an in-flight request too");
+    gc_converse(UTF8(q),0,true,true);
+    NSCAssert(reply,@"A new question can start after cancellation");
     gc_converse(UTF8(more),0,true,false);
-    [turnTimer fire];
-    NSCAssert(reply == busy && turnWaiting,@"One request at a time");
-    askedAt -= 20;
-    askForReply();
-    NSCAssert(reply && reply != busy && !turnWaiting,@"A very slow answer gives way to the new question");
+    NSCAssert(!reply && turnTimer.valid && !answer.enabled,@"A changed question supersedes a slow request");
     model.instructions = nil;
+    [turnTimer fire];
     for (int i=0;reply && i<20;i++) pumpReplyEvents();
+    NSCAssert(!reply && replyState == ReplyWaiting,@"Only the latest question is answered");
 
-    [replyButton performClick:nil];
-    NSCAssert(!replying && !reply && !turnTimer && !suggestion && [events.lastObject[0] integerValue] == SuggestReply &&
-              [events.lastObject[1] integerValue] == 0,@"The same arrow stops");
+    gc_show(UTF8(q),UTF8(other),0,true,3,gc_now(),true,0,0);
+    NSCAssert(replying && reading && !replyLine.hidden && !answer.enabled && !timeout,@"Pause conceals live answers");
+    gc_show(UTF8(q),UTF8(other),0,true,4,gc_now(),false,0,0);
+    gc_converse(UTF8(q),0,true,false);
+    NSCAssert(timeout.valid && turnTimer.valid,@"The silence clock is independent of the reply pause");
+    [timeout fire];
+    NSCAssert([events.lastObject[0] integerValue] == Hide,@"Quiet while replying still requests collapse");
+    [events removeAllObjects];
+    NSRect beforeCollapse = panel.frame;
+    gc_quiet(0,true);
+    NSCAssert(NSEqualRects(beforeCollapse,panel.frame),@"The fading translation stays below the header");
+    settleNotch();
+    NSCAssert(replying && panel.visible && !original.stringValue.length && replyLine.hidden && !timeout &&
+              !turnTimer && !replyButton.hidden && surface.notchState == NotchListening &&
+              [replyButton.title containsString:@"Codex"],@"Silence leaves a provider and a stop control");
+    NSCAssert(NSMaxX(captionBar.frame) <= NSMaxX(surface.housing)-shoulder &&
+              NSMinX(captionBar.frame) >= NSMidX(surface.housing)+surface.cameraWidth/2,
+              @"The provider fits between the camera and the right edge");
+    snap(surface,@"build/reply-silence.png");
+    revealMenuAt(NSMakePoint(NSMidX(onScreen(captionBar.frame)),NSMidY(onScreen(captionBar.frame))),0);
+    NSCAssert(!panel.ignoresMouseEvents && !grabbable(),@"The quiet stop button works without making the notch draggable");
+    for (NSUInteger layout=1;layout<=3;layout++) {
+        gc_quiet(layout,true);
+        NSRect stop = onScreen([replyLine.stop convertRect:replyLine.stop.bounds toView:surface]);
+        revealMenuAt(NSMakePoint(NSMidX(stop),NSMidY(stop)),0);
+        NSCAssert(!panel.ignoresMouseEvents && !replyLine.hidden && !timeout && !grabbable() && !answer.enabled &&
+                  NSHeight(body.frame) <= 48,@"Stop remains accessible while quiet in layout %lu",layout);
+        if (layout == 3) snap(surface,@"build/reply-quiet-floating.png");
+    }
+    gc_show(UTF8(q2),UTF8(other2),0,true,5,gc_now(),false,0,0);
+    gc_converse(UTF8(talk),0,true,false);
+    NSCAssert(replying && !replyLine.hidden && turnTimer.valid && replyButton.hidden,@"Speech after silence resumes live replies");
+    [replyLine.stop performClick:nil];
+    NSCAssert(live && !replying && !reply && !turnTimer && !suggestion && [events.lastObject[0] integerValue] == SuggestReply &&
+              [events.lastObject[1] integerValue] == 0,@"Stop ends only live replies");
     [events removeAllObjects];
     gc_converse(UTF8(talk),0,true,true);
     NSCAssert(!reply,@"Nothing is shared after you stop");
+
+    // A keyboard start between turns should be visible and easy to stop.
+    toggleReplies();
+    [events removeAllObjects];
+    gc_quiet(0,true);
+    gc_converse(UTF8(@""),0,false,true);
+    settleNotch();
+    NSCAssert(replying && !reply && !turnTimer && !replyButton.hidden,@"Armed before anyone speaks");
+    [replyButton performClick:nil];
+    NSCAssert(!replying && [events.lastObject[1] integerValue] == 0,@"Quiet provider button stops replies");
+    [events removeAllObjects];
+
+    // Changing provider must not forward an active conversation.
+    toggleReplies();
+    [events removeAllObjects];
+    gc_show(UTF8(q),UTF8(other),0,true,6,gc_now(),false,0,0);
+    gc_converse(UTF8(q),0,true,false);
+    model.provider = @"Claude Code";
+    copilotSettingsChanged();
+    NSCAssert(!replying && !turnTimer && !conversation && live,@"Switching providers ends replies only");
+    [events removeAllObjects];
+    model.provider = @"Codex";
 
     // One failure keeps going. A second in a row stops asking.
     toggleReplies();
@@ -386,6 +452,11 @@ static void testReplies(void) {
     NSCAssert(repliesHalted && !standby && replyState == ReplyFailed && !answer.enabled,@"Don't keep asking a broken provider");
     gc_converse(UTF8(talk),0,true,true);
     NSCAssert(!reply,@"Halted until you start again");
+    NSString *failure = suggestion;
+    gc_quiet(0,true);
+    gc_show(UTF8(q),UTF8(other),0,true,6,gc_now(),false,0,0);
+    NSCAssert(repliesHalted && replyState == ReplyFailed && [suggestion isEqual:failure],
+              @"Silence does not relabel a failed provider as listening");
     [works writeToFile:fixture atomically:NO encoding:NSUTF8StringEncoding error:nil];
     gc_hide();
     NSCAssert(!replying && !reply,@"Stopping captions stops the replies");
@@ -414,7 +485,8 @@ static void testReplies(void) {
     NSCAssert([meaning isEqual:@"At what time?"],@"Local translation appears");
     for (NSUInteger layout=1;layout<=2;layout++) {
         render(q,other,NO,layout,YES);
-        NSPoint point = [panel convertPointToScreen:NSMakePoint(NSMidX(replyLine.frame),NSMidY(replyLine.frame))];
+        NSRect line = onScreen([answer convertRect:answer.bounds toView:surface]);
+        NSPoint point = NSMakePoint(NSMidX(line),NSMidY(line));
         revealMenuAt(point,0);
         NSCAssert(!panel.ignoresMouseEvents,@"Can copy outside the notch");
         revealMenuAt(point,NSEventModifierFlagOption);
@@ -422,6 +494,8 @@ static void testReplies(void) {
         revealMenuAt(NSZeroPoint,0);
         NSCAssert(panel.ignoresMouseEvents,@"Rest of caption remains click-through");
     }
+    render(q,other,NO,3,YES);
+    snap(surface,@"build/reply-floating.png");
     gc_hide();
     finishTranslation(@"Late translation");
     finishTranslation = nil;

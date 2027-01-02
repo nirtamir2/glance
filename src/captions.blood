@@ -62,6 +62,7 @@ priv struct Session {
     visible: bool = false
     // Live replies follow the conversation from reply_from until stopped.
     replying: bool = false
+    answered: bool = false
     reply_from: u64 = 0
 }
 
@@ -183,7 +184,10 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         }
         s.committed = end
     }
-    if first_change < end { s.last_speech = now }
+    if first_change < end {
+        s.last_speech = now
+        s.answered = false
+    }
     if !s.reviewing {
         if !s.visible {
             if first_change == end { return jobs }
@@ -204,6 +208,8 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
 priv fn remember(mut s: Session, text: str, language: u64, now: u64) -> Vec<Request> {
     let jobs: Vec<Request> = []
     if text.is_empty() { return jobs }
+    // A draft from the other side may still be waiting for its final commit.
+    s.answered = true
     for part in text.split("\n") {
         let line = Line { text: part.clone(), source: language, seen: now, row: s.rows.len() }
         if s.translate && language != s.target {
@@ -295,6 +301,7 @@ priv fn reset(mut s: Session) {
     s.scroll_review = false
     s.previewing = false
     s.replying = false
+    s.answered = false
     s.reply_from = 0
 }
 
@@ -373,9 +380,6 @@ priv fn start_replies(mut s: Session) {
     s.replying = true
     let shown = if s.cursor < s.committed { s.lines[s.cursor].row } else { s.rows.len() + s.cursor - s.committed }
     s.reply_from = if shown > 4 { shown - 4 } else { 0 }
-    if s.lines.is_empty() || s.reviewing || s.visible { return }
-    s.cursor = s.lines.len() - 1
-    s.visible = true
 }
 
 // Bound a long call to its last 300 phrases.
@@ -397,10 +401,9 @@ priv fn reply_context(s: Session) -> str {
     std.text.join(lines, "\n")
 }
 
-// Your own words add context, but don't need an answer.
+// Once a question is answered or fades away, wait for new speech.
 priv fn reply_due(s: Session) -> bool {
-    if s.lines.len() > s.committed { return true }
-    !s.rows.is_empty() && !s.rows[s.rows.len() - 1].mine
+    !s.answered && (s.visible || s.reviewing) && !s.lines.is_empty()
 }
 
 priv fn resume(mut s: Session) {

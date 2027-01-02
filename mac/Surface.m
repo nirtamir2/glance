@@ -170,8 +170,8 @@ static CGFloat ease(CGFloat from, CGFloat to, double progress) {
 
 - (void)showNotch:(NotchState)state animated:(BOOL)animated completion:(void (^)(void))completion {
     // Both wings match the wider side, so the strip stays centered on the camera.
-    CGFloat signal = _starting ? 26 + ceil([_mode sizeWithAttributes:modeStyle(1)].width) : 18;
-    CGFloat pair = ceil([_languages sizeWithAttributes:languageStyle(1)].width);
+    CGFloat signal = _showModeWhenQuiet ? 26 + ceil([_mode sizeWithAttributes:modeStyle(1)].width) : 18;
+    CGFloat pair = _trailing ?: ceil([_languages sizeWithAttributes:languageStyle(1)].width);
     CGFloat wing = MAX(_cameraWidth ? 66 : 86,20 + MAX(signal,pair));
     CGFloat width = state == NotchExpanded ? NSWidth(_canvas) :
         MIN(NSWidth(_canvas),2*shoulder + _cameraWidth + (state == NotchListening ? 2*wing : 0));
@@ -256,8 +256,8 @@ static CGFloat ease(CGFloat from, CGFloat to, double progress) {
         NSRect b = NSMakeRect(left+4*i,mid-bars[i]*.5,2,bars[i]);
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:1 yRadius:1] fill];
     }
-    // The quiet strip drops the source name to stay small.
-    NSDictionary *info = modeStyle(_starting ? _current.header : MIN(_current.header,_current.ink));
+    // Keep the activity label while starting or suggesting, even in the quiet strip.
+    NSDictionary *info = modeStyle(_showModeWhenQuiet ? _current.header : MIN(_current.header,_current.ink));
     if (left+26+[_mode sizeWithAttributes:info].width <= leftEnd)
         [_mode drawAtPoint:NSMakePoint(left+26,mid-7) withAttributes:info];
     NSDictionary *style = languageStyle(_current.header);

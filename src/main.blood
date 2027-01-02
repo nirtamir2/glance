@@ -158,7 +158,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
     } else if e.kind == 26 && s.listening && !s.stopping {
         if e.arg == 1 { start_replies(mut s) } else { s.replying = false }
         display(mut s)
-        if s.replying { Mac.converse(reply_context(s), reply_start(s), talk_length(s) > 0, true) }
+        if s.replying { Mac.converse(reply_context(s), reply_start(s), reply_due(s), true) }
     } else if e.kind == 25 && s.listening && !s.stopping && s.scroll_review {
         leave_review(mut s, e.arg)
         display(mut s)
@@ -172,7 +172,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.hide()
         if e.kind == 13 { Mac.alert(payload()) }
     } else if e.kind == 14 {
-        if s.reviewing || s.replying { return }
+        if s.reviewing { return }
         s.previewing = false
         s.visible = false
         display(mut s)
